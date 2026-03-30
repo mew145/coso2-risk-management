@@ -66,38 +66,33 @@ export default function LoginPage() {
 
   return (
     <div className="flex min-h-screen">
-      {/* Left panel — brand */}
+      {/* Left panel — brand, always dark */}
       <div className="hidden lg:flex lg:w-1/2 flex-col items-center justify-center bg-[#0F2440] p-12">
         <img
-          src="/ISOLOGO-DELTA-BLANCO.svg"
-          alt="Delta Consult"
-          className="mb-8 h-24 w-auto"
+          src="/ISOTIPO-DELTA-NEGRO.svg"
+          alt="Delta Consult Ltda."
+          className="mb-6 h-32 w-auto invert"
         />
-        <h2 className="text-2xl font-bold text-white text-center">
-          Sistema Experto de Auditoría COSO II
-        </h2>
-        <p className="mt-3 max-w-md text-center text-sm text-white/70">
-          Plataforma integral de evaluación de control interno con indicadores clave de riesgo
-        </p>
+        <p className="text-lg font-semibold text-white tracking-wide">Delta Consult Ltda.</p>
       </div>
 
-      {/* Right panel — form */}
-      <div className="flex w-full flex-col items-center justify-center px-6 lg:w-1/2">
+      {/* Right panel — always light */}
+      <div className="flex w-full flex-col items-center justify-center bg-white px-6 lg:w-1/2 [color-scheme:light]">
         {/* Mobile logo */}
         <div className="mb-8 lg:hidden">
           <img
             src="/ISOTIPO-DELTA-NEGRO.svg"
-            alt="Delta Consult"
+            alt="Delta Consult Ltda."
             className="h-16 w-auto"
           />
         </div>
 
         <div className="w-full max-w-md space-y-6">
           <div className="text-center">
-            <h1 className="text-2xl font-bold tracking-tight text-foreground">
+            <h1 className="text-2xl font-bold tracking-tight text-gray-900">
               Iniciar sesión
             </h1>
-            <p className="mt-1 text-sm text-muted-foreground">
+            <p className="mt-1 text-sm text-gray-500">
               Ingrese sus credenciales para acceder al sistema
             </p>
           </div>

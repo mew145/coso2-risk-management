@@ -26,6 +26,7 @@ Plan de implementación incremental para el Sistema Experto de Auditoría COSO I
 ### General
 - **Ante un error que se repite 2 veces seguidas**, detenerse y replantear el enfoque en lugar de reintentar lo mismo.
 - **El shell de `executePwsh` queda atascado en el directorio del último comando.** Usar siempre el parámetro `cwd` explícitamente, nunca `cd`.
+- **Para comandos git y otros comandos rápidos** (git status, git add, git commit, git push, git log), usar SIEMPRE `executePwsh`, NO `controlPwshProcess`. Este último es solo para procesos de larga duración (servidores, watchers). Usar `controlPwshProcess` para comandos rápidos deja terminales abiertas innecesariamente.
 
 ## Tareas
 

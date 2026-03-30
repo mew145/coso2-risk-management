@@ -46,14 +46,11 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
     >
       {/* Logo */}
       <div className="flex h-16 items-center justify-center border-b border-border px-4">
-        {collapsed ? (
-          <img src="/ISOTIPO-DELTA-NEGRO.svg" alt="Delta" className="size-8 dark:hidden" />
-        ) : (
-          <img src="/ISOLOGO-DELTA-BLANCO.svg" alt="Delta Consult" className="hidden h-8 dark:block" />
-        )}
-        {!collapsed && (
-          <img src="/ISOTIPO-DELTA-NEGRO.svg" alt="Delta Consult" className="h-8 dark:hidden" />
-        )}
+        <img
+          src="/ISOTIPO-DELTA-NEGRO.svg"
+          alt="Delta Consult"
+          className={cn('dark:invert', collapsed ? 'size-8' : 'h-8 w-auto')}
+        />
       </div>
 
       {/* Nav */}
