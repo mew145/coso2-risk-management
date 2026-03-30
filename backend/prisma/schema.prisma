@@ -1,0 +1,539 @@
+// Prisma Schema — Sistema Experto de Auditoría COSO II
+// Requisitos: 15.4, 15.5, 15.6
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─── Enums ───────────────────────────────────────────────────────────────────
+
+enum Role {
+  ADMIN
+  GERENTE
+  SUPERVISOR
+  AUDITOR
+  CONSULTOR
+}
+
+enum OAuthProvider {
+  GOOGLE
+  MICROSOFT
+  LINKEDIN
+}
+
+enum ProjectStatus {
+  PLANIFICACION
+  EN_PROGRESO
+  EN_REVISION
+  APROBADO
+  CERRADO
+}
+
+enum ApprovalStatus {
+  EN_PROGRESO
+  PENDIENTE_REVISION
+  OBSERVADO
+  PENDIENTE_APROBACION
+  APROBADO
+}
+
+enum RiskLevel {
+  BAJO
+  MEDIO
+  ALTO
+  CRITICO
+}
+
+enum KRIStatus {
+  GREEN
+  YELLOW
+  RED
+}
+
+enum AuditAction {
+  CREATE
+  UPDATE
+  DELETE
+  LOGIN
+  LOGOUT
+  LOGIN_FAILED
+  ACCOUNT_LOCKED
+}
+
+// ─── Auth & Users ─────────────────────────────────────────────────────────────
+
+model User {
+  id                   String    @id @default(uuid()) @db.Uuid
+  email                String    @unique
+  passwordHash         String?
+  fullName             String
+  avatarUrl            String?
+  role                 Role      @default(AUDITOR)
+  isActive             Boolean   @default(true)
+  failedLoginAttempts  Int       @default(0)
+  lockedUntil          DateTime?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+  deletedAt            DateTime?
+
+  sessions             Session[]
+  oauthAccounts        OAuthAccount[]
+  passwordResetTokens  PasswordResetToken[]
+  auditLogs            AuditLog[]
+  notifications        Notification[]
+  notificationPrefs    NotificationPreference[]
+  uploadedFiles        FileRecord[]
+  workflowTransitions  WorkflowTransition[]
+  backupRecords        BackupRecord[]
+
+  @@map("users")
+}
+
+model Session {
+  id            String   @id @default(uuid()) @db.Uuid
+  userId        String   @db.Uuid
+  refreshToken  String   @unique
+  deviceInfo    String?
+  browserInfo   String?
+  ipAddress     String?
+  lastAccessAt  DateTime @default(now())
+  expiresAt     DateTime
+  createdAt     DateTime @default(now())
+
+  user          User     @relation(fields: [userId], references: [id])
+
+  @@map("sessions")
+}
+
+model OAuthAccount {
+  id                String        @id @default(uuid()) @db.Uuid
+  userId            String        @db.Uuid
+  provider          OAuthProvider
+  providerAccountId String
+  createdAt         DateTime      @default(now())
+
+  user              User          @relation(fields: [userId], references: [id])
+
+  @@unique([provider, providerAccountId])
+  @@map("oauth_accounts")
+}
+
+model PasswordResetToken {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @db.Uuid
+  tokenHash  String    @unique
+  usedAt     DateTime?
+  expiresAt  DateTime
+  createdAt  DateTime  @default(now())
+
+  user       User      @relation(fields: [userId], references: [id])
+
+  @@map("password_reset_tokens")
+}
+
+// ─── Clients & Projects ───────────────────────────────────────────────────────
+
+model Client {
+  id             String         @id @default(uuid()) @db.Uuid
+  businessName   String
+  nit            String         @unique
+  address        String?
+  sector         String?
+  contactPerson  String?
+  phone          String?
+  email          String?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  deletedAt      DateTime?
+
+  projects       AuditProject[]
+
+  @@map("clients")
+}
+
+model AuditProject {
+  id                    String        @id @default(uuid()) @db.Uuid
+  clientId              String        @db.Uuid
+  name                  String
+  evaluationPeriodStart DateTime
+  evaluationPeriodEnd   DateTime
+  scope                 String?
+  status                ProjectStatus @default(PLANIFICACION)
+  managerId             String        @db.Uuid
+  supervisorId          String        @db.Uuid
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
+  deletedAt             DateTime?
+
+  client                Client        @relation(fields: [clientId], references: [id])
+  auditors              ProjectAuditor[]
+  questionnaires        QuestionnaireInstance[]
+  risks                 Risk[]
+  kris                  KRI[]
+  workflowTransitions   WorkflowTransition[]
+
+  @@map("audit_projects")
+}
+
+model ProjectAuditor {
+  projectId  String       @db.Uuid
+  auditorId  String       @db.Uuid
+  project    AuditProject @relation(fields: [projectId], references: [id])
+
+  @@id([projectId, auditorId])
+  @@map("project_auditors")
+}
+
+// ─── Questionnaires ───────────────────────────────────────────────────────────
+
+model QuestionnaireTemplate {
+  id          String          @id @default(uuid()) @db.Uuid
+  name        String
+  formCode    String          @unique // F-6209, F-6210, F-6211
+  description String?
+  isActive    Boolean         @default(true)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  deletedAt   DateTime?
+
+  components  CosoComponent[]
+  instances   QuestionnaireInstance[]
+
+  @@map("questionnaire_templates")
+}
+
+model CosoComponent {
+  id          String                @id @default(uuid()) @db.Uuid
+  name        String
+  orderIndex  Int
+  templateId  String                @db.Uuid
+
+  template    QuestionnaireTemplate @relation(fields: [templateId], references: [id])
+  factors     Factor[]
+  risks       Risk[]
+  kris        KRI[]
+  fuzzyRules  FuzzyRule[]
+
+  @@map("coso_components")
+}
+
+model Factor {
+  id            String        @id @default(uuid()) @db.Uuid
+  name          String
+  optimalScore  Float
+  influence     Float
+  orderIndex    Int
+  componentId   String        @db.Uuid
+
+  component     CosoComponent @relation(fields: [componentId], references: [id])
+  questions     MainQuestion[]
+  membershipFns MembershipFunctionConfig[]
+
+  @@map("factors")
+}
+
+model MainQuestion {
+  id          String         @id @default(uuid()) @db.Uuid
+  text        String
+  orderIndex  Int
+  factorId    String         @db.Uuid
+
+  factor      Factor         @relation(fields: [factorId], references: [id])
+  subQuestions SubQuestion[]
+  responses   QuestionResponse[]
+
+  @@map("main_questions")
+}
+
+model SubQuestion {
+  id             String           @id @default(uuid()) @db.Uuid
+  text           String
+  orderIndex     Int
+  mainQuestionId String           @db.Uuid
+
+  mainQuestion   MainQuestion     @relation(fields: [mainQuestionId], references: [id])
+  checks         SubQuestionCheck[]
+
+  @@map("sub_questions")
+}
+
+model QuestionnaireInstance {
+  id          String         @id @default(uuid()) @db.Uuid
+  projectId   String         @db.Uuid
+  templateId  String         @db.Uuid
+  auditorId   String         @db.Uuid
+  status      ApprovalStatus @default(EN_PROGRESO)
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  project     AuditProject          @relation(fields: [projectId], references: [id])
+  template    QuestionnaireTemplate @relation(fields: [templateId], references: [id])
+  responses   QuestionResponse[]
+  diagnoses   ExpertDiagnosis[]
+  transitions WorkflowTransition[]
+
+  @@map("questionnaire_instances")
+}
+
+model QuestionResponse {
+  id               String           @id @default(uuid()) @db.Uuid
+  instanceId       String           @db.Uuid
+  mainQuestionId   String           @db.Uuid
+  designAnswer     String?          // SI, NO, NA
+  complianceScore  Int?             // 0-5
+  workPaperRef     String?
+  doneBy           String?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  instance         QuestionnaireInstance @relation(fields: [instanceId], references: [id])
+  mainQuestion     MainQuestion          @relation(fields: [mainQuestionId], references: [id])
+  subChecks        SubQuestionCheck[]
+
+  @@unique([instanceId, mainQuestionId])
+  @@map("question_responses")
+}
+
+model SubQuestionCheck {
+  id            String          @id @default(uuid()) @db.Uuid
+  responseId    String          @db.Uuid
+  subQuestionId String          @db.Uuid
+  isChecked     Boolean         @default(false)
+
+  response      QuestionResponse @relation(fields: [responseId], references: [id])
+  subQuestion   SubQuestion      @relation(fields: [subQuestionId], references: [id])
+
+  @@unique([responseId, subQuestionId])
+  @@map("sub_question_checks")
+}
+
+// ─── Risks ────────────────────────────────────────────────────────────────────
+
+model Risk {
+  id                  String       @id @default(uuid()) @db.Uuid
+  projectId           String       @db.Uuid
+  description         String
+  componentId         String       @db.Uuid
+  probability         Int          // 1-5
+  impact              Int          // 1-5
+  riskLevel           RiskLevel
+  category            String?
+  responsibleUserId   String?      @db.Uuid
+  status              String       @default("ABIERTO")
+  createdAt           DateTime     @default(now())
+  updatedAt           DateTime     @updatedAt
+  deletedAt           DateTime?
+
+  project             AuditProject  @relation(fields: [projectId], references: [id])
+  component           CosoComponent @relation(fields: [componentId], references: [id])
+  mitigationPlans     MitigationPlan[]
+
+  @@map("risks")
+}
+
+model MitigationPlan {
+  id                    String   @id @default(uuid()) @db.Uuid
+  riskId                String   @db.Uuid
+  proposedActions       String
+  responsibleUserId     String?  @db.Uuid
+  deadline              DateTime?
+  expectedResidualRisk  String?
+  followUpStatus        String   @default("PENDIENTE")
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  risk                  Risk     @relation(fields: [riskId], references: [id])
+
+  @@map("mitigation_plans")
+}
+
+// ─── KRI ──────────────────────────────────────────────────────────────────────
+
+model KRI {
+  id          String        @id @default(uuid()) @db.Uuid
+  projectId   String        @db.Uuid
+  name        String
+  description String?
+  formula     String
+  unit        String?
+  componentId String        @db.Uuid
+  frequency   String        @default("MENSUAL")
+  greenMax    Float
+  yellowMax   Float
+  isActive    Boolean       @default(true)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  deletedAt   DateTime?
+
+  project     AuditProject  @relation(fields: [projectId], references: [id])
+  component   CosoComponent @relation(fields: [componentId], references: [id])
+  history     KRIHistory[]
+
+  @@map("kris")
+}
+
+model KRIHistory {
+  id           String    @id @default(uuid()) @db.Uuid
+  kriId        String    @db.Uuid
+  value        Float
+  status       KRIStatus
+  calculatedAt DateTime  @default(now())
+
+  kri          KRI       @relation(fields: [kriId], references: [id])
+
+  @@map("kri_history")
+}
+
+// ─── Expert Engine ────────────────────────────────────────────────────────────
+
+model MembershipFunctionConfig {
+  id         String   @id @default(uuid()) @db.Uuid
+  factorId   String   @db.Uuid
+  name       String   // Deficiente, Aceptable, Satisfactorio
+  type       String   // triangular, trapezoidal
+  parameters Json     // [a, b, c] or [a, b, c, d]
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  factor     Factor   @relation(fields: [factorId], references: [id])
+
+  @@map("membership_function_configs")
+}
+
+model FuzzyRule {
+  id          String        @id @default(uuid()) @db.Uuid
+  componentId String        @db.Uuid
+  antecedents Json          // [{factorId, linguisticValue}]
+  consequent  Json          // {linguisticValue}
+  weight      Float         @default(1.0)
+  isActive    Boolean       @default(true)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  component   CosoComponent @relation(fields: [componentId], references: [id])
+
+  @@map("fuzzy_rules")
+}
+
+model ExpertDiagnosis {
+  id                String                @id @default(uuid()) @db.Uuid
+  instanceId        String                @db.Uuid
+  factorResults     Json
+  componentResults  Json
+  overallAssessment String
+  recommendations   Json
+  createdAt         DateTime              @default(now())
+
+  instance          QuestionnaireInstance @relation(fields: [instanceId], references: [id])
+
+  @@map("expert_diagnoses")
+}
+
+// ─── Notifications ────────────────────────────────────────────────────────────
+
+model Notification {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  type      String
+  title     String
+  message   String
+  isRead    Boolean  @default(false)
+  metadata  Json?
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id])
+
+  @@map("notifications")
+}
+
+model NotificationPreference {
+  id           String  @id @default(uuid()) @db.Uuid
+  userId       String  @db.Uuid
+  eventType    String
+  inAppEnabled Boolean @default(true)
+  emailEnabled Boolean @default(true)
+
+  user         User    @relation(fields: [userId], references: [id])
+
+  @@unique([userId, eventType])
+  @@map("notification_preferences")
+}
+
+// ─── Files ────────────────────────────────────────────────────────────────────
+
+model FileRecord {
+  id             String   @id @default(uuid()) @db.Uuid
+  entityType     String
+  entityId       String
+  originalName   String
+  storedName     String
+  mimeType       String
+  sizeBytes      Int
+  storagePath    String
+  uploadedById   String   @db.Uuid
+  createdAt      DateTime @default(now())
+  deletedAt      DateTime?
+
+  uploadedBy     User     @relation(fields: [uploadedById], references: [id])
+
+  @@map("file_records")
+}
+
+// ─── Audit Trail ──────────────────────────────────────────────────────────────
+
+model AuditLog {
+  id              String      @id @default(uuid()) @db.Uuid
+  userId          String      @db.Uuid
+  action          AuditAction
+  entityType      String
+  entityId        String
+  previousValues  Json?
+  newValues       Json?
+  ipAddress       String?
+  metadata        Json?
+  createdAt       DateTime    @default(now())
+
+  user            User        @relation(fields: [userId], references: [id])
+
+  @@map("audit_logs")
+}
+
+// ─── Workflow ─────────────────────────────────────────────────────────────────
+
+model WorkflowTransition {
+  id          String                @id @default(uuid()) @db.Uuid
+  instanceId  String                @db.Uuid
+  projectId   String?               @db.Uuid
+  fromStatus  String
+  toStatus    String
+  userId      String                @db.Uuid
+  comment     String?
+  createdAt   DateTime              @default(now())
+
+  instance    QuestionnaireInstance @relation(fields: [instanceId], references: [id])
+  project     AuditProject?         @relation(fields: [projectId], references: [id])
+  user        User                  @relation(fields: [userId], references: [id])
+
+  @@map("workflow_transitions")
+}
+
+// ─── Backups ──────────────────────────────────────────────────────────────────
+
+model BackupRecord {
+  id            String   @id @default(uuid()) @db.Uuid
+  type          String   // manual, automatic
+  filePath      String
+  sizeBytes     Int
+  status        String   @default("COMPLETED")
+  createdById   String   @db.Uuid
+  createdAt     DateTime @default(now())
+
+  createdBy     User     @relation(fields: [createdById], references: [id])
+
+  @@map("backup_records")
+}

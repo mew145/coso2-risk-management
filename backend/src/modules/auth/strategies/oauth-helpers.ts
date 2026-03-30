@@ -1,0 +1,74 @@
+import type { OAuthProvider } from '../../../generated/prisma/enums.js';
+import { prisma } from '../../../config/prisma.js';
+import { authService, type SessionInfo } from '../auth.service.js';
+import { AppError } from '../../../shared/errors/appError.js';
+
+export interface OAuthProfile {
+  provider: OAuthProvider;
+  providerAccountId: string;
+  email: string;
+  displayName?: string;
+}
+
+/**
+ * Lógica compartida de vinculación OAuth:
+ * 1. Buscar usuario pre-registrado por email.
+ * 2. Si no existe o está inactivo → rechazar (no hay auto-registro).
+ * 3. Si existe, vincular OAuthAccount si aún no está vinculada.
+ * 4. Crear sesión y retornar tokens.
+ */
+export async function handleOAuthLogin(
+  profile: OAuthProfile,
+  sessionInfo: SessionInfo,
+) {
+  const user = await prisma.user.findUnique({
+    where: { email: profile.email },
+  });
+
+  if (!user) {
+    throw AppError.unauthorized(
+      'No existe una cuenta pre-registrada con este correo electrónico. Contacte al administrador.',
+    );
+  }
+
+  if (!user.isActive || user.deletedAt) {
+    throw AppError.unauthorized('Cuenta desactivada');
+  }
+
+  // Vincular OAuthAccount si no existe aún para este proveedor + providerAccountId
+  const existingOAuth = await prisma.oAuthAccount.findUnique({
+    where: {
+      provider_providerAccountId: {
+        provider: profile.provider,
+        providerAccountId: profile.providerAccountId,
+      },
+    },
+  });
+
+  if (!existingOAuth) {
+    await prisma.oAuthAccount.create({
+      data: {
+        userId: user.id,
+        provider: profile.provider,
+        providerAccountId: profile.providerAccountId,
+      },
+    });
+  }
+
+  // Crear sesión y generar tokens usando el método público del authService
+  const tokenPair = await authService.createSessionForOAuth(user.id, user.role, sessionInfo);
+
+  // Registrar login OAuth en pista de auditoría
+  await prisma.auditLog.create({
+    data: {
+      userId: user.id,
+      action: 'LOGIN',
+      entityType: 'User',
+      entityId: user.id,
+      ipAddress: sessionInfo.ipAddress ?? null,
+      metadata: { provider: profile.provider },
+    },
+  });
+
+  return tokenPair;
+}

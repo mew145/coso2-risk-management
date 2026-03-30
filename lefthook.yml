@@ -1,0 +1,21 @@
+pre-commit:
+  parallel: true
+  commands:
+    biome-backend:
+      glob: "backend/src/**/*.{ts,tsx}"
+      run: cd backend && npx @biomejs/biome check --write {staged_files}
+    biome-frontend:
+      glob: "frontend/src/**/*.{ts,tsx}"
+      run: cd frontend && npx @biomejs/biome check --write {staged_files}
+
+commit-msg:
+  commands:
+    conventional-commit:
+      run: |
+        echo {1} | findstr /R "^feat: ^fix: ^chore: ^docs: ^refactor: ^test: ^style: ^perf: ^ci: ^build:" > nul
+        if errorlevel 1 (
+          echo "Error: El mensaje de commit debe seguir Conventional Commits"
+          echo "Formato: tipo: descripcion"
+          echo "Tipos: feat, fix, chore, docs, refactor, test, style, perf, ci, build"
+          exit /b 1
+        )
