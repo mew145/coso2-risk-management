@@ -1,22 +1,13 @@
-import express from 'express';
+import 'dotenv/config';
 import { createServer } from 'http';
+import { app } from './app.js';
+import { env } from './config/env.js';
+import { initSocketIO } from './websocket/socket.js';
 
-const app = express();
 const httpServer = createServer(app);
-const PORT = process.env.PORT || 3000;
 
-app.use(express.json());
+initSocketIO(httpServer);
 
-// Health check
-app.get('/api/v1/health', (_req, res) => {
-  res.json({
-    success: true,
-    data: { status: 'ok' },
-    message: 'Sistema COSO II funcionando correctamente',
-    errors: [],
-  });
-});
-
-httpServer.listen(PORT, () => {
-  console.log(`Backend corriendo en http://localhost:${PORT}`);
+httpServer.listen(env.PORT, () => {
+  console.log(`✅ Backend corriendo en http://localhost:${env.PORT}`);
 });

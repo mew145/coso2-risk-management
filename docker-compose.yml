@@ -54,6 +54,7 @@ services:
     volumes:
       - ./backend/src:/app/src
       - ./backend/prisma:/app/prisma
+      - ./backend/prisma.config.ts:/app/prisma.config.ts
       - backend-node-modules:/app/node_modules
     depends_on:
       postgres:
