@@ -1,6 +1,15 @@
 #!/bin/sh
 set -e
 
+echo "Esperando a que PostgreSQL esté listo..."
+until npx prisma db execute --stdin <<EOF 2>/dev/null
+SELECT 1;
+EOF
+do
+  echo "PostgreSQL no está listo aún, reintentando en 2s..."
+  sleep 2
+done
+
 echo "Generando Prisma Client..."
 npx prisma generate
 
