@@ -33,6 +33,22 @@ Plan de implementación incremental para el Sistema Experto de Auditoría COSO I
 ### Autenticación — token en headers
 - **Al hacer llamadas a `/users/me` u otros endpoints protegidos justo después del login**, pasar el token explícitamente en el header de esa llamada. No asumir que el interceptor de Axios ya tiene el token disponible en ese instante exacto (puede haber una condición de carrera si el store de Zustand aún no actualizó el estado).
 
+### Estrategia de releases (GitFlow adaptado)
+- **En cada tarea de checkpoint**, crear una rama `release/vX.X` desde `develop`, mergearla a `main` con un tag de versión, y luego mergear también de vuelta a `develop`.
+- Flujo por checkpoint:
+  ```
+  develop → release/vX.X → main (tag vX.X) → merge back to develop
+  ```
+- Ejemplo para el checkpoint de tareas 8-9:
+  ```bash
+  git checkout develop && git pull origin develop
+  git checkout -b release/v0.2
+  git push -u origin release/v0.2
+  # PR: release/v0.2 → main, mergear y crear tag v0.2
+  # PR: release/v0.2 → develop, mergear
+  ```
+- `main` siempre debe tener un tag que identifique qué checkpoint representa.
+
 ### General
 - **Ante un error que se repite 2 veces seguidas**, detenerse y replantear el enfoque en lugar de reintentar lo mismo.
 - **El shell de `executePwsh` queda atascado en el directorio del último comando.** Usar siempre el parámetro `cwd` explícitamente, nunca `cd`.
