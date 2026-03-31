@@ -1,14 +1,14 @@
 #!/bin/sh
 set -e
 
-echo "⏳ Generando Prisma Client..."
+echo "Generando Prisma Client..."
 npx prisma generate
 
-echo "⏳ Aplicando migraciones..."
+echo "Aplicando migraciones..."
 npx prisma migrate deploy
 
-echo "⏳ Ejecutando seed..."
-npx tsx prisma/seed.ts || echo "⚠️  Seed ya ejecutado o falló (continuando...)"
+echo "Ejecutando seed..."
+npx tsx prisma/seed.ts || echo "Seed ya ejecutado o fallo (continuando...)"
 
-echo "🚀 Iniciando servidor..."
+echo "Iniciando servidor..."
 exec pnpm dev

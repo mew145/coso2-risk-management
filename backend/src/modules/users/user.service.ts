@@ -1,0 +1,259 @@
+import bcrypt from 'bcrypt';
+import { createHash, randomUUID } from 'node:crypto';
+import { env } from '../../config/env.js';
+import { prisma } from '../../config/prisma.js';
+import { AppError } from '../../shared/errors/appError.js';
+import { sendEmail } from '../../shared/utils/email.js';
+import { userRepository, type UserFilters } from './user.repository.js';
+import type { CreateUserInput, UpdateUserInput, UpdateProfileInput } from './user.dto.js';
+import type { Role } from '../../generated/prisma/client.js';
+
+const BCRYPT_COST_FACTOR = 12;
+const ACTIVATION_TOKEN_EXPIRY_MS = 24 * 60 * 60 * 1000; // 24 hours
+
+export class UserService {
+  /**
+   * Create a new user (Admin only).
+   * - If password provided: hash it and send welcome email with activation link (24h expiry).
+   * - If useOAuth: pre-register email for automatic OAuth linking.
+   */
+  async create(dto: CreateUserInput, adminId: string, ipAddress?: string): Promise<unknown> {
+    const existing = await userRepository.findByEmail(dto.email);
+    if (existing) {
+      throw AppError.conflict('Ya existe un usuario con este correo electrónico');
+    }
+
+    let passwordHash: string | undefined;
+
+    if (dto.password) {
+      passwordHash = await bcrypt.hash(dto.password, BCRYPT_COST_FACTOR);
+    }
+
+    const user = await userRepository.create({
+      email: dto.email,
+      fullName: dto.fullName,
+      role: dto.role as Role,
+      isActive: dto.isActive,
+      passwordHash,
+    });
+
+    // Audit log
+    await prisma.auditLog.create({
+      data: {
+        userId: adminId,
+        action: 'CREATE',
+        entityType: 'User',
+        entityId: user.id,
+        newValues: { email: dto.email, fullName: dto.fullName, role: dto.role, isActive: dto.isActive },
+        ipAddress: ipAddress ?? null,
+      },
+    });
+
+    // Send welcome email with activation link for password-based users
+    if (dto.password) {
+      await this.sendWelcomeEmail(user.id, dto.email, dto.fullName);
+    }
+
+    return user;
+  }
+
+  /**
+   * Update user details (Admin only).
+   */
+  async update(id: string, dto: UpdateUserInput, adminId: string, ipAddress?: string): Promise<unknown> {
+    const existing = await userRepository.findById(id);
+    if (!existing) {
+      throw AppError.notFound('Usuario no encontrado');
+    }
+
+    if (dto.email && dto.email !== existing.email) {
+      const emailTaken = await userRepository.findByEmail(dto.email);
+      if (emailTaken) {
+        throw AppError.conflict('Ya existe un usuario con este correo electrónico');
+      }
+    }
+
+    const previousValues: Record<string, string | boolean | null> = {};
+    const newValues: Record<string, string | boolean | null> = {};
+
+    for (const key of ['fullName', 'email', 'role', 'isActive'] as const) {
+      if (dto[key] !== undefined && dto[key] !== existing[key]) {
+        previousValues[key] = existing[key] as string | boolean | null;
+        newValues[key] = dto[key] as string | boolean | null;
+      }
+    }
+
+    const user = await userRepository.update(id, {
+      ...(dto.fullName !== undefined && { fullName: dto.fullName }),
+      ...(dto.email !== undefined && { email: dto.email }),
+      ...(dto.role !== undefined && { role: dto.role as Role }),
+      ...(dto.isActive !== undefined && { isActive: dto.isActive }),
+    });
+
+    if (Object.keys(newValues).length > 0) {
+      await prisma.auditLog.create({
+        data: {
+          userId: adminId,
+          action: 'UPDATE',
+          entityType: 'User',
+          entityId: id,
+          previousValues,
+          newValues,
+          ipAddress: ipAddress ?? null,
+        },
+      });
+    }
+
+    return user;
+  }
+
+  /**
+   * Deactivate user: soft delete + revoke all active refresh tokens.
+   */
+  async deactivate(id: string, adminId: string, ipAddress?: string): Promise<void> {
+    const existing = await userRepository.findById(id);
+    if (!existing) {
+      throw AppError.notFound('Usuario no encontrado');
+    }
+
+    if (id === adminId) {
+      throw AppError.badRequest('No puedes desactivar tu propia cuenta');
+    }
+
+    await userRepository.softDelete(id);
+    await userRepository.revokeAllSessions(id);
+
+    await prisma.auditLog.create({
+      data: {
+        userId: adminId,
+        action: 'DELETE',
+        entityType: 'User',
+        entityId: id,
+        previousValues: { isActive: existing.isActive, deletedAt: existing.deletedAt },
+        newValues: { isActive: false, deletedAt: new Date().toISOString() },
+        ipAddress: ipAddress ?? null,
+      },
+    });
+  }
+
+  /**
+   * Find user by ID.
+   */
+  async findById(id: string): Promise<unknown> {
+    const user = await userRepository.findById(id);
+    if (!user) {
+      throw AppError.notFound('Usuario no encontrado');
+    }
+    return user;
+  }
+
+  /**
+   * Find all users with cursor-based pagination and filters.
+   */
+  async findAll(filters: UserFilters, cursor?: string, limit = 25) {
+    return userRepository.findAll(filters, cursor, limit);
+  }
+
+  /**
+   * Update user role (Admin only). Logs role change in audit trail.
+   */
+  async updateRole(
+    id: string,
+    newRole: string,
+    adminId: string,
+    ipAddress?: string,
+  ): Promise<unknown> {
+    const existing = await userRepository.findById(id);
+    if (!existing) {
+      throw AppError.notFound('Usuario no encontrado');
+    }
+
+    if (id === adminId) {
+      throw AppError.badRequest('No puedes cambiar tu propio rol');
+    }
+
+    const previousRole = existing.role;
+
+    if (previousRole === newRole) {
+      throw AppError.badRequest('El usuario ya tiene este rol asignado');
+    }
+
+    const user = await userRepository.update(id, { role: newRole as Role });
+
+    // Audit trail: record role change with previous role, new role, and admin who made the change
+    await prisma.auditLog.create({
+      data: {
+        userId: adminId,
+        action: 'UPDATE',
+        entityType: 'User',
+        entityId: id,
+        previousValues: { role: previousRole },
+        newValues: { role: newRole },
+        ipAddress: ipAddress ?? null,
+        metadata: { type: 'role_change', adminId },
+      },
+    });
+
+    return user;
+  }
+
+  /**
+   * Update own profile (any authenticated user).
+   */
+  async updateProfile(id: string, dto: UpdateProfileInput): Promise<unknown> {
+    const existing = await userRepository.findById(id);
+    if (!existing) {
+      throw AppError.notFound('Usuario no encontrado');
+    }
+
+    const user = await userRepository.update(id, {
+      ...(dto.fullName !== undefined && { fullName: dto.fullName }),
+      ...(dto.avatarUrl !== undefined && { avatarUrl: dto.avatarUrl }),
+    });
+
+    return user;
+  }
+
+  // ── Private helpers ──────────────────────────────────────────────────
+
+  /**
+   * Send welcome email with activation link (24h expiry).
+   */
+  private async sendWelcomeEmail(userId: string, email: string, fullName: string): Promise<void> {
+    const rawToken = randomUUID();
+    const tokenHash = createHash('sha256').update(rawToken).digest('hex');
+    const expiresAt = new Date(Date.now() + ACTIVATION_TOKEN_EXPIRY_MS);
+
+    await prisma.passwordResetToken.create({
+      data: { userId, tokenHash, expiresAt },
+    });
+
+    const activationUrl = `${env.FRONTEND_URL}/auth/activate?token=${rawToken}`;
+    const { subject, html } = buildWelcomeEmail(fullName, activationUrl);
+
+    try {
+      await sendEmail({ to: email, subject, html });
+    } catch {
+      // Don't fail user creation if email sending fails
+    }
+  }
+}
+
+function buildWelcomeEmail(fullName: string, activationUrl: string): { subject: string; html: string } {
+  return {
+    subject: 'Bienvenido al Sistema COSO II — Delta Consult',
+    html: `
+      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
+        <h2 style="color: #1B3A5C;">¡Bienvenido, ${fullName}!</h2>
+        <p>Se ha creado tu cuenta en el Sistema Experto de Auditoría COSO II de Delta Consult.</p>
+        <p>Haz clic en el siguiente enlace para activar tu cuenta y establecer tu contraseña:</p>
+        <p><a href="${activationUrl}" style="display: inline-block; padding: 12px 24px; background-color: #E8A838; color: #fff; text-decoration: none; border-radius: 4px;">Activar cuenta</a></p>
+        <p>Este enlace expira en <strong>24 horas</strong>.</p>
+        <hr style="border: none; border-top: 1px solid #ddd; margin: 24px 0;" />
+        <p style="color: #888; font-size: 12px;">Delta Consult Ltda.</p>
+      </div>
+    `,
+  };
+}
+
+export const userService = new UserService();

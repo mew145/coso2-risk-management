@@ -6,6 +6,7 @@ import { corsOptions } from './config/cors.js';
 import { globalErrorHandler } from './shared/errors/appError.js';
 import { successResponse } from './shared/dto/response.dto.js';
 import { authRouter } from './modules/auth/auth.routes.js';
+import { userRouter } from './modules/users/user.routes.js';
 
 export const app = express();
 
@@ -23,6 +24,7 @@ app.get('/api/v1/health', (_req, res) => {
 
 // API routes
 app.use('/api/v1/auth', authRouter);
+app.use('/api/v1/users', userRouter);
 
 // Global error handler (must be last)
 app.use(globalErrorHandler);

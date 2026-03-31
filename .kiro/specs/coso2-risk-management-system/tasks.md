@@ -23,6 +23,32 @@ Plan de implementación incremental para el Sistema Experto de Auditoría COSO I
 - **Los procesos se reutilizan por comando+directorio.** Si se relanza el mismo comando, la herramienta devuelve el terminal anterior con output viejo. Siempre hacer `stop` al terminal anterior antes de relanzar, o usar `isReused: false` verificando el output con cuidado.
 - **No confiar en el output de un proceso reutilizado** para determinar si el último intento tuvo éxito o falló.
 
+### Scripts de shell (.sh) en Windows
+- **Los archivos `.sh` editados en Windows pueden tener finales de línea CRLF**, que Alpine Linux no entiende y causan bucles o errores silenciosos en el `entrypoint.sh`. El `Dockerfile` ya incluye `sed -i 's/\r$//' entrypoint.sh` para corregirlo automáticamente, y `.gitattributes` fuerza LF. No editar archivos `.sh` con editores que no respeten LF.
+
+### Zod v4 — validación de errores
+- **En Zod v4 el array de errores se llama `.issues`, NO `.errors`.** El `validation.middleware.ts` ya maneja ambos para compatibilidad. Al agregar nuevos middlewares o handlers de validación, usar siempre `.issues` (o verificar ambos). Nunca asumir que `.errors` existe en Zod v4.
+- **Sincronizar schemas entre frontend y backend**: si el backend valida con Zod y el frontend también, asegurarse de que las reglas sean idénticas para evitar que el backend rechace datos que el frontend ya aprobó.
+
+### Autenticación — token en headers
+- **Al hacer llamadas a `/users/me` u otros endpoints protegidos justo después del login**, pasar el token explícitamente en el header de esa llamada. No asumir que el interceptor de Axios ya tiene el token disponible en ese instante exacto (puede haber una condición de carrera si el store de Zustand aún no actualizó el estado).
+
+### Estrategia de releases (GitFlow adaptado)
+- **En cada tarea de checkpoint**, crear una rama `release/vX.X` desde `develop`, mergearla a `main` con un tag de versión, y luego mergear también de vuelta a `develop`.
+- Flujo por checkpoint:
+  ```
+  develop → release/vX.X → main (tag vX.X) → merge back to develop
+  ```
+- Ejemplo para el checkpoint de tareas 8-9:
+  ```bash
+  git checkout develop && git pull origin develop
+  git checkout -b release/v0.2
+  git push -u origin release/v0.2
+  # PR: release/v0.2 → main, mergear y crear tag v0.2
+  # PR: release/v0.2 → develop, mergear
+  ```
+- `main` siempre debe tener un tag que identifique qué checkpoint representa.
+
 ### General
 - **Ante un error que se repite 2 veces seguidas**, detenerse y replantear el enfoque en lugar de reintentar lo mismo.
 - **El shell de `executePwsh` queda atascado en el directorio del último comando.** Usar siempre el parámetro `cwd` explícitamente, nunca `cd`.
@@ -416,8 +442,8 @@ Plan de implementación incremental para el Sistema Experto de Auditoría COSO I
     - _Requisitos: 2.4, 2.5, 2.6, 2.7, 3.10_
 
 
-- [ ] 9. Módulo de Gestión de Usuarios (backend + frontend)
-  - [ ] 9.1 Implementar servicio, repositorio y controlador de usuarios
+- [x] 9. Módulo de Gestión de Usuarios (backend + frontend)
+  - [x] 9.1 Implementar servicio, repositorio y controlador de usuarios
     - Crear `backend/src/modules/users/user.service.ts` con métodos: create, update, deactivate (soft delete + revocar tokens), findById, findAll (paginación cursor), updateRole, updateProfile
     - Crear `backend/src/modules/users/user.repository.ts` con queries Prisma, filtros por rol/estado/nombre, paginación con cursor
     - Crear `backend/src/modules/users/user.dto.ts` con esquemas Zod: CreateUserDto (nombre, email, rol, estado), UpdateUserDto, UpdateProfileDto, UpdateRoleDto
@@ -438,7 +464,7 @@ Plan de implementación incremental para el Sistema Experto de Auditoría COSO I
     - Test: paginación con cursor retorna máximo 25 registros
     - _Requisitos: 3.3, 3.6, 3.7, 3.9, 15.9_
 
-  - [ ] 9.3 Implementar panel de administración de usuarios en el frontend
+  - [x] 9.3 Implementar panel de administración de usuarios en el frontend
     - Crear `frontend/src/pages/admin/UsersPage.tsx` con tabla paginada de usuarios (DataTable con shadcn/ui)
     - Columnas: nombre, email, rol, estado (activo/inactivo), fecha de creación, acciones
     - Implementar diálogo modal para crear nuevo usuario (formulario con nombre, email, rol, tipo de autenticación)
