@@ -43,8 +43,14 @@ export const useAuthStore = create<AuthState>()(
         const { accessToken, refreshToken } = data.data;
         get().setTokens(accessToken, refreshToken);
 
-        const meRes = await api.get('/users/me');
-        set({ user: meRes.data.data });
+        try {
+          const meRes = await api.get('/users/me', {
+            headers: { Authorization: `Bearer ${accessToken}` },
+          });
+          set({ user: meRes.data.data });
+        } catch {
+          // If fetching user profile fails, still authenticated but user data missing
+        }
       },
 
       refreshSession: async () => {
