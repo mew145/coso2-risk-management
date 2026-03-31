@@ -10,6 +10,7 @@ const ResetPasswordPage = lazy(() => import('@pages/auth/ResetPasswordPage'));
 const OAuthCallbackPage = lazy(() => import('@pages/auth/OAuthCallbackPage'));
 const DashboardPage = lazy(() => import('@pages/DashboardPage'));
 const ProfilePage = lazy(() => import('@pages/profile/ProfilePage'));
+const UsersPage = lazy(() => import('@pages/admin/UsersPage'));
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { isAuthenticated } = useAuthStore();
@@ -54,7 +55,7 @@ export function AppRoutes() {
           <Route path="/risks" element={<div>Riesgos</div>} />
           <Route path="/kri" element={<div>KRI</div>} />
           <Route path="/reports" element={<div>Reportes</div>} />
-          <Route path="/admin/users" element={<div>Usuarios</div>} />
+          <Route path="/admin/users" element={<UsersPage />} />
           <Route path="/settings" element={<div>Configuración</div>} />
           <Route path="/profile" element={<ProfilePage />} />
           <Route path="/notifications" element={<div>Notificaciones</div>} />
