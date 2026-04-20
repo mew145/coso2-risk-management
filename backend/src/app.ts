@@ -12,6 +12,7 @@ import { projectRouter } from './modules/projects/project.routes.js';
 import { questionnaireRouter } from './modules/questionnaires/questionnaire.routes.js';
 import { statsRouter } from './modules/stats/stats.routes.js';
 import { expertRouter } from './modules/expert/expert.routes.js';
+import { riskRouter } from './modules/risks/risk.routes.js';
 
 export const app: Express = express();
 
@@ -35,6 +36,7 @@ app.use('/api/v1/projects', projectRouter);
 app.use('/api/v1/questionnaires', questionnaireRouter);
 app.use('/api/v1/stats', statsRouter);
 app.use('/api/v1/expert', expertRouter);
+app.use('/api/v1/risks', riskRouter);
 
 // Global error handler (must be last)
 app.use(globalErrorHandler);

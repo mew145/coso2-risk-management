@@ -21,6 +21,8 @@ const QuestionnaireDetailPage = lazy(() => import('@pages/questionnaires/Questio
 const InstancesPage = lazy(() => import('@pages/questionnaires/InstancesPage'));
 const InstanceRespondPage = lazy(() => import('@pages/questionnaires/InstanceRespondPage'));
 const InstanceDiagnosisPage = lazy(() => import('@pages/questionnaires/InstanceDiagnosisPage'));
+const RisksPage = lazy(() => import('@pages/risks/RisksPage'));
+const RiskDetailPage = lazy(() => import('@pages/risks/RiskDetailPage'));
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { isAuthenticated } = useAuthStore();
@@ -69,7 +71,8 @@ export function AppRoutes() {
           <Route path="/questionnaires/instances/:id" element={<InstanceRespondPage />} />
           <Route path="/questionnaires/instances/:id/diagnosis" element={<InstanceDiagnosisPage />} />
           <Route path="/questionnaires/:formCode" element={<QuestionnaireDetailPage />} />
-          <Route path="/risks" element={<div>Riesgos</div>} />
+          <Route path="/risks" element={<RisksPage />} />
+          <Route path="/risks/:id" element={<RiskDetailPage />} />
           <Route path="/kri" element={<div>KRI</div>} />
           <Route path="/reports" element={<div>Reportes</div>} />
           <Route path="/admin/users" element={<UsersPage />} />

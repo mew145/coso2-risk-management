@@ -122,14 +122,55 @@ export interface KRI {
 // ─── Risks ────────────────────────────────────────────────────────────────────
 
 export type RiskLevel = 'BAJO' | 'MEDIO' | 'ALTO' | 'CRITICO';
+export type RiskStatus = 'ABIERTO' | 'EN_MITIGACION' | 'CERRADO';
+export type MitigationStatus = 'PENDIENTE' | 'EN_CURSO' | 'COMPLETADO' | 'VENCIDO';
 
 export interface Risk {
   id: string;
+  projectId: string;
+  componentId: string;
   description: string;
   probability: number;
   impact: number;
   riskLevel: RiskLevel;
-  status: string;
+  category: string | null;
+  responsibleUserId: string | null;
+  status: RiskStatus;
+  createdAt: string;
+  updatedAt: string;
+  project?: { id: string; name: string };
+  component?: { id: string; name: string };
+}
+
+export interface MitigationPlan {
+  id: string;
+  riskId?: string;
+  proposedActions: string;
+  responsibleUserId: string | null;
+  deadline: string | null;
+  expectedResidualRisk: string | null;
+  followUpStatus: MitigationStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RiskDetail extends Risk {
+  project: { id: string; name: string; clientId: string };
+  component: { id: string; name: string; orderIndex: number };
+  mitigationPlans: MitigationPlan[];
+}
+
+export interface RiskMatrixCell {
+  probability: number;
+  impact: number;
+  riskLevel: RiskLevel;
+  count: number;
+}
+
+export interface RiskMatrix {
+  projectId: string;
+  projectName: string;
+  cells: RiskMatrixCell[];
 }
 
 // ─── Questionnaires ───────────────────────────────────────────────────────────
