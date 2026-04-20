@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python _parse_pdf.py)",
+      "Bash(git add *)",
+      "Bash(git commit *)"
+    ]
+  }
+}
