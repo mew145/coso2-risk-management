@@ -108,15 +108,39 @@ export interface AuditProject {
 // ─── KRI ──────────────────────────────────────────────────────────────────────
 
 export type KRIStatus = 'GREEN' | 'YELLOW' | 'RED';
+export type KRIFrequency = 'DIARIA' | 'SEMANAL' | 'MENSUAL' | 'TRIMESTRAL' | 'ANUAL';
+
+export interface KRIMeasurement {
+  id: string;
+  kriId: string;
+  value: number;
+  status: KRIStatus;
+  calculatedAt: string;
+}
 
 export interface KRI {
   id: string;
+  projectId: string;
+  componentId: string;
   name: string;
-  value: number;
-  unit?: string;
-  status: KRIStatus;
+  description: string | null;
+  formula: string;
+  unit: string | null;
+  frequency: KRIFrequency;
   greenMax: number;
   yellowMax: number;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+  project?: { id: string; name: string };
+  component?: { id: string; name: string };
+  latestMeasurement?: KRIMeasurement | null;
+}
+
+export interface KRIDetail extends KRI {
+  project: { id: string; name: string };
+  component: { id: string; name: string };
+  history: KRIMeasurement[];
 }
 
 // ─── Risks ────────────────────────────────────────────────────────────────────
