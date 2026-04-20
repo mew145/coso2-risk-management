@@ -21,7 +21,7 @@ passport.use(
         };
         const tokenPair = await authService.login(email, password, sessionInfo);
         // Pass the token pair as the "user" object for the route handler
-        return done(null, tokenPair);
+        return done(null, tokenPair as unknown as Express.User);
       } catch (err) {
         return done(err);
       }

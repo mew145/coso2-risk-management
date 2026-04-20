@@ -40,7 +40,7 @@ if (env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET) {
             },
           );
 
-          return done(null, tokenPair);
+          return done(null, tokenPair as unknown as Express.User);
         } catch (err) {
           return done(err as Error);
         }

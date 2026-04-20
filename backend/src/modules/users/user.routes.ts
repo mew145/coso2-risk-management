@@ -1,8 +1,8 @@
 import { Router } from 'express';
 import { authenticate } from '../../middleware/auth.middleware.js';
 import { requireRole } from '../../middleware/rbac.middleware.js';
-import { validate } from '../../middleware/validation.middleware.js';
-import { CreateUserDto, UpdateUserDto, UpdateProfileDto, UpdateRoleDto } from './user.dto.js';
+import { validate, validateQuery } from '../../middleware/validation.middleware.js';
+import { CreateUserDto, UpdateUserDto, UpdateProfileDto, UpdateRoleDto, UserQueryDto } from './user.dto.js';
 import { userController } from './user.controller.js';
 
 export const userRouter: Router = Router();
@@ -22,7 +22,7 @@ userRouter.put('/me', validate(UpdateProfileDto), (req, res, next) =>
 
 // ── Admin-only routes ──────────────────────────────────────────────────
 
-userRouter.get('/', requireRole('ADMIN'), (req, res, next) =>
+userRouter.get('/', requireRole('ADMIN'), validateQuery(UserQueryDto), (req, res, next) =>
   userController.findAll(req, res, next),
 );
 

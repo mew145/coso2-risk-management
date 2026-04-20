@@ -1,5 +1,5 @@
 import cors from 'cors';
-import express from 'express';
+import express, { type Express } from 'express';
 import helmet from 'helmet';
 import passport from 'passport';
 import { corsOptions } from './config/cors.js';
@@ -7,8 +7,13 @@ import { globalErrorHandler } from './shared/errors/appError.js';
 import { successResponse } from './shared/dto/response.dto.js';
 import { authRouter } from './modules/auth/auth.routes.js';
 import { userRouter } from './modules/users/user.routes.js';
+import { clientRouter } from './modules/projects/client.routes.js';
+import { projectRouter } from './modules/projects/project.routes.js';
+import { questionnaireRouter } from './modules/questionnaires/questionnaire.routes.js';
+import { statsRouter } from './modules/stats/stats.routes.js';
+import { expertRouter } from './modules/expert/expert.routes.js';
 
-export const app = express();
+export const app: Express = express();
 
 // Security middleware
 app.use(helmet());
@@ -25,6 +30,11 @@ app.get('/api/v1/health', (_req, res) => {
 // API routes
 app.use('/api/v1/auth', authRouter);
 app.use('/api/v1/users', userRouter);
+app.use('/api/v1/clients', clientRouter);
+app.use('/api/v1/projects', projectRouter);
+app.use('/api/v1/questionnaires', questionnaireRouter);
+app.use('/api/v1/stats', statsRouter);
+app.use('/api/v1/expert', expertRouter);
 
 // Global error handler (must be last)
 app.use(globalErrorHandler);

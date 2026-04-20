@@ -225,12 +225,16 @@ model CosoComponent {
 model Factor {
   id            String        @id @default(uuid()) @db.Uuid
   name          String
+  code          String?
   optimalScore  Float
-  influence     Float
+  influence     Float         @default(0)
   orderIndex    Int
   componentId   String        @db.Uuid
+  parentId      String?       @db.Uuid
 
   component     CosoComponent @relation(fields: [componentId], references: [id])
+  parent        Factor?       @relation("FactorHierarchy", fields: [parentId], references: [id])
+  children      Factor[]      @relation("FactorHierarchy")
   questions     MainQuestion[]
   membershipFns MembershipFunctionConfig[]
 

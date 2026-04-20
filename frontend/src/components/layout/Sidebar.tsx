@@ -2,6 +2,7 @@ import {
   BarChart3,
   Bell,
   BookOpen,
+  Building2,
   ChevronLeft,
   ChevronRight,
   FileText,
@@ -22,6 +23,7 @@ interface SidebarProps {
 
 const navItems = [
   { to: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
+  { to: '/clients', icon: Building2, label: 'Empresas' },
   { to: '/projects', icon: FolderOpen, label: 'Proyectos' },
   { to: '/questionnaires', icon: BookOpen, label: 'Cuestionarios' },
   { to: '/risks', icon: ShieldAlert, label: 'Riesgos' },

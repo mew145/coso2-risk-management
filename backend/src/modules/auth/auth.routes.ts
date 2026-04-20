@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import passport from 'passport';
+import { env } from '../../config/env.js';
 import { authRateLimiter } from '../../middleware/rateLimiter.middleware.js';
 import { authenticate } from '../../middleware/auth.middleware.js';
 import { validate } from '../../middleware/validation.middleware.js';
@@ -73,8 +74,17 @@ authRouter.get(
 
 authRouter.get(
   '/google/callback',
-  passport.authenticate('google', { session: false, failureRedirect: '/auth/login' }),
-  (req, res) => authController.handleOAuthCallback(req, res),
+  (req, res, next) =>
+    passport.authenticate('google', { session: false }, (err: Error | null, user: unknown) => {
+      if (err || !user) {
+        const msg = err?.message ?? 'Error de autenticación con Google';
+        return res.redirect(
+          `${env.FRONTEND_URL}/auth/oauth/callback?error=${encodeURIComponent(msg)}`,
+        );
+      }
+      req.user = user as Express.User;
+      return authController.handleOAuthCallback(req, res);
+    })(req, res, next),
 );
 
 // Microsoft
@@ -85,8 +95,17 @@ authRouter.get(
 
 authRouter.get(
   '/microsoft/callback',
-  passport.authenticate('microsoft', { session: false, failureRedirect: '/auth/login' }),
-  (req, res) => authController.handleOAuthCallback(req, res),
+  (req, res, next) =>
+    passport.authenticate('microsoft', { session: false }, (err: Error | null, user: unknown) => {
+      if (err || !user) {
+        const msg = err?.message ?? 'Error de autenticación con Microsoft';
+        return res.redirect(
+          `${env.FRONTEND_URL}/auth/oauth/callback?error=${encodeURIComponent(msg)}`,
+        );
+      }
+      req.user = user as Express.User;
+      return authController.handleOAuthCallback(req, res);
+    })(req, res, next),
 );
 
 // LinkedIn
@@ -97,6 +116,15 @@ authRouter.get(
 
 authRouter.get(
   '/linkedin/callback',
-  passport.authenticate('linkedin', { session: false, failureRedirect: '/auth/login' }),
-  (req, res) => authController.handleOAuthCallback(req, res),
+  (req, res, next) =>
+    passport.authenticate('linkedin', { session: false }, (err: Error | null, user: unknown) => {
+      if (err || !user) {
+        const msg = err?.message ?? 'Error de autenticación con LinkedIn';
+        return res.redirect(
+          `${env.FRONTEND_URL}/auth/oauth/callback?error=${encodeURIComponent(msg)}`,
+        );
+      }
+      req.user = user as Express.User;
+      return authController.handleOAuthCallback(req, res);
+    })(req, res, next),
 );

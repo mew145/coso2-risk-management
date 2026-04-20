@@ -126,7 +126,7 @@ export class AuthController {
   async revokeSession(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const user = req.user!;
-      const sessionId = req.params.id;
+      const sessionId = req.params.id as string;
       await authService.logout(user.userId, sessionId);
       res.json(successResponse(null, 'Sesión revocada exitosamente'));
     } catch (err) {

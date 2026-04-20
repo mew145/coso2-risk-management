@@ -1,3 +1,4 @@
+// routes
 import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { AppLayout } from '@components/layout/AppLayout';
@@ -11,6 +12,15 @@ const OAuthCallbackPage = lazy(() => import('@pages/auth/OAuthCallbackPage'));
 const DashboardPage = lazy(() => import('@pages/DashboardPage'));
 const ProfilePage = lazy(() => import('@pages/profile/ProfilePage'));
 const UsersPage = lazy(() => import('@pages/admin/UsersPage'));
+const ClientsPage = lazy(() => import('@pages/clients/ClientsPage'));
+const ClientDetailPage = lazy(() => import('@pages/clients/ClientDetailPage'));
+const ProjectsPage = lazy(() => import('@pages/projects/ProjectsPage'));
+const ProjectDetailPage = lazy(() => import('@pages/projects/ProjectDetailPage'));
+const QuestionnairesPage = lazy(() => import('@pages/questionnaires/QuestionnairesPage'));
+const QuestionnaireDetailPage = lazy(() => import('@pages/questionnaires/QuestionnaireDetailPage'));
+const InstancesPage = lazy(() => import('@pages/questionnaires/InstancesPage'));
+const InstanceRespondPage = lazy(() => import('@pages/questionnaires/InstanceRespondPage'));
+const InstanceDiagnosisPage = lazy(() => import('@pages/questionnaires/InstanceDiagnosisPage'));
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { isAuthenticated } = useAuthStore();
@@ -50,8 +60,15 @@ export function AppRoutes() {
         >
           <Route index element={<Navigate to="/dashboard" replace />} />
           <Route path="/dashboard" element={<DashboardPage />} />
-          <Route path="/projects" element={<div>Proyectos</div>} />
-          <Route path="/questionnaires" element={<div>Cuestionarios</div>} />
+          <Route path="/clients" element={<ClientsPage />} />
+          <Route path="/clients/:id" element={<ClientDetailPage />} />
+          <Route path="/projects" element={<ProjectsPage />} />
+          <Route path="/projects/:id" element={<ProjectDetailPage />} />
+          <Route path="/questionnaires" element={<QuestionnairesPage />} />
+          <Route path="/questionnaires/instances" element={<InstancesPage />} />
+          <Route path="/questionnaires/instances/:id" element={<InstanceRespondPage />} />
+          <Route path="/questionnaires/instances/:id/diagnosis" element={<InstanceDiagnosisPage />} />
+          <Route path="/questionnaires/:formCode" element={<QuestionnaireDetailPage />} />
           <Route path="/risks" element={<div>Riesgos</div>} />
           <Route path="/kri" element={<div>KRI</div>} />
           <Route path="/reports" element={<div>Reportes</div>} />

@@ -16,6 +16,12 @@ export default function OAuthCallbackPage() {
 
     const accessToken = searchParams.get('accessToken');
     const refreshToken = searchParams.get('refreshToken');
+    const errorParam = searchParams.get('error');
+
+    if (errorParam) {
+      setError(errorParam);
+      return;
+    }
 
     if (!accessToken || !refreshToken) {
       setError('No se recibieron los tokens de autenticación');

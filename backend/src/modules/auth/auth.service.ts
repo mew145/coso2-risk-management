@@ -147,12 +147,12 @@ export class AuthService {
 
     if (session.expiresAt < new Date()) {
       // Clean up expired session
-      await prisma.session.delete({ where: { id: session.id } });
+      await prisma.session.deleteMany({ where: { id: session.id } });
       throw AppError.unauthorized('Refresh token expirado');
     }
 
     if (!session.user.isActive || session.user.deletedAt) {
-      await prisma.session.delete({ where: { id: session.id } });
+      await prisma.session.deleteMany({ where: { id: session.id } });
       throw AppError.unauthorized('Cuenta desactivada');
     }
 

@@ -37,7 +37,7 @@ export class UserRepository {
   }
 
   async findAll(filters: UserFilters, cursor?: string, limit = 25) {
-    const where: Record<string, unknown> = {};
+    const where: Record<string, unknown> = { deletedAt: null };
 
     if (filters.role) {
       where.role = filters.role;
