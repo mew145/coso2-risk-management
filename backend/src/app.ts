@@ -14,6 +14,10 @@ import { statsRouter } from './modules/stats/stats.routes.js';
 import { expertRouter } from './modules/expert/expert.routes.js';
 import { riskRouter } from './modules/risks/risk.routes.js';
 import { kriRouter } from './modules/kri/kri.routes.js';
+import { reportRouter } from './modules/reports/report.routes.js';
+import { auditRouter } from './modules/audit/audit.routes.js';
+import { expertAdminRouter } from './modules/expert-admin/expert-admin.routes.js';
+import { dashboardRouter } from './modules/dashboard/dashboard.routes.js';
 
 export const app: Express = express();
 
@@ -39,6 +43,10 @@ app.use('/api/v1/stats', statsRouter);
 app.use('/api/v1/expert', expertRouter);
 app.use('/api/v1/risks', riskRouter);
 app.use('/api/v1/kri', kriRouter);
+app.use('/api/v1/reports', reportRouter);
+app.use('/api/v1/audit', auditRouter);
+app.use('/api/v1/expert-admin', expertAdminRouter);
+app.use('/api/v1/dashboard', dashboardRouter);
 
 // Global error handler (must be last)
 app.use(globalErrorHandler);

@@ -2,14 +2,17 @@ import {
   BarChart3,
   Bell,
   BookOpen,
+  Brain,
   Building2,
   ChevronLeft,
   ChevronRight,
+  ClipboardList,
   FileText,
   FolderOpen,
   LayoutDashboard,
   Settings,
   ShieldAlert,
+  TrendingUp,
   Users,
 } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
@@ -28,10 +31,15 @@ const navItems = [
   { to: '/questionnaires', icon: BookOpen, label: 'Cuestionarios' },
   { to: '/risks', icon: ShieldAlert, label: 'Riesgos' },
   { to: '/kri', icon: BarChart3, label: 'KRI' },
-  { to: '/reports', icon: FileText, label: 'Reportes' },
+  { to: '/dashboard-ejecutivo', icon: TrendingUp, label: 'Dashboard Ejec.' },
+  { to: '/reportes', icon: FileText, label: 'Reportes' },
 ];
 
-const adminItems = [{ to: '/admin/users', icon: Users, label: 'Usuarios' }];
+const adminItems = [
+  { to: '/admin/users', icon: Users, label: 'Usuarios' },
+  { to: '/admin/audit', icon: ClipboardList, label: 'Trazabilidad' },
+  { to: '/admin/expert', icon: Brain, label: 'Motor Experto' },
+];
 
 const bottomItems = [{ to: '/settings', icon: Settings, label: 'Configuración' }];
 

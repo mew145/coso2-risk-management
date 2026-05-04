@@ -28,6 +28,17 @@ export class ExpertController {
       next(err);
     }
   }
+
+  async sensitivity(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const id = req.params.id as string;
+      const { factorId, delta } = req.body as { factorId: string; delta: number };
+      const result = await expertService.sensitivityAnalysis(id, factorId, delta);
+      res.json(successResponse(result, 'Análisis de sensibilidad completado'));
+    } catch (err) {
+      next(err);
+    }
+  }
 }
 
 export const expertController = new ExpertController();

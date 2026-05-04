@@ -197,6 +197,82 @@ export interface RiskMatrix {
   cells: RiskMatrixCell[];
 }
 
+// ─── Dashboard Ejecutivo ──────────────────────────────────────────────────────
+
+export interface DashboardSummary {
+  project: {
+    id: string;
+    name: string;
+    status: ProjectStatus;
+    evaluationPeriodStart: string;
+    evaluationPeriodEnd: string;
+    client: { id: string; businessName: string };
+  };
+  instances: {
+    total: number;
+    byStatus: Record<string, number>;
+    progressPct: number;
+  };
+  risks: {
+    total: number;
+    byLevel: Record<string, number>;
+  };
+  kris: {
+    total: number;
+    byStatus: Record<string, number>;
+  };
+}
+
+export interface DashboardRadarItem {
+  componentId: string;
+  componentName: string;
+  score: number | null;
+}
+
+export interface DashboardHeatmapRisk {
+  id: string;
+  description: string;
+  probability: number;
+  impact: number;
+  riskLevel: RiskLevel;
+  componentName: string;
+}
+
+export interface DashboardHeatmap {
+  grid: Array<Array<{ count: number; riskIds: string[] }>>;
+  risks: DashboardHeatmapRisk[];
+}
+
+export interface DashboardActivityItem {
+  id: string;
+  action: string;
+  entityType: string;
+  entityId: string;
+  createdAt: string;
+  user: { fullName: string };
+}
+
+export interface DashboardTransitionItem {
+  id: string;
+  fromStatus: string;
+  toStatus: string;
+  comment: string | null;
+  createdAt: string;
+  user: { fullName: string };
+}
+
+export interface DashboardActivity {
+  auditLogs: DashboardActivityItem[];
+  transitions: DashboardTransitionItem[];
+}
+
+export interface DashboardAlert {
+  type: string;
+  severity: 'critical' | 'warning';
+  message: string;
+  entityId: string;
+}
+
 // ─── Questionnaires ───────────────────────────────────────────────────────────
 
 export interface QuestionnaireTemplateSummary {
@@ -259,13 +335,86 @@ export interface ComponentResult {
   linguistic: Linguistic;
   rulesFired: number;
 }
+// ─── Expert Engine v2 types ───────────────────────────────────────────────────
+
+export type HedgeType = 'very' | 'somewhat' | 'extremely' | 'more_or_less' | 'not';
+
+export interface AntecedentBreakdown {
+  factorId: string;
+  linguisticValue: Linguistic;
+  hedge?: HedgeType;
+  mu: number;
+}
+
+export interface RuleFiringTrace {
+  ruleId: string;
+  antecedentMu: number;
+  antecedentBreakdown: AntecedentBreakdown[];
+  consequent: Linguistic;
+  contribution: number;
+}
+
+export interface ComponentFiringTrace {
+  componentId: string;
+  rules: RuleFiringTrace[];
+  defuzzedOutput: number;
+  outputMemberships: { Deficiente: number; Aceptable: number; Satisfactorio: number };
+  warning?: string;
+}
+
+export interface ComponentUncertainty {
+  entropy: number;
+  ambiguity: number;
+  confidence: number;
+}
+
 export interface ExpertDiagnosis {
   id: string; instanceId: string;
   factorResults: FactorResult[];
   componentResults: ComponentResult[];
   overallAssessment: string;
   recommendations: string[];
+  firingTrace?: ComponentFiringTrace[] | null;
+  uncertainty?: Record<string, ComponentUncertainty> | null;
+  warnings?: string[] | null;
+  engineVersion?: string;
   createdAt: string;
+}
+
+export interface SensitivityResult {
+  factorId: string;
+  delta: number;
+  baseScore: number;
+  hypotheticalScore: number;
+  componentId: string;
+  baseDefuzzed: number;
+  hypotheticalDefuzzed: number;
+  deltaDefuzzed: number;
+}
+
+// ─── Audit Log ────────────────────────────────────────────────────────────────
+
+export type AuditAction =
+  | 'CREATE'
+  | 'UPDATE'
+  | 'DELETE'
+  | 'LOGIN'
+  | 'LOGOUT'
+  | 'LOGIN_FAILED'
+  | 'ACCOUNT_LOCKED'
+  | 'EXPORT';
+
+export interface AuditLog {
+  id: string;
+  action: AuditAction;
+  entityType: string;
+  entityId: string;
+  previousValues: unknown;
+  newValues: unknown;
+  ipAddress: string | null;
+  metadata: unknown;
+  createdAt: string;
+  user: { id: string; email: string; fullName: string };
 }
 
 // ─── Notifications ────────────────────────────────────────────────────────────

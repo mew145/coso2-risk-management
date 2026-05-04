@@ -2,9 +2,10 @@ import { useCallback, useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Loader2, Plus, Search, Pencil, Trash2, X, Eye, LayoutGrid } from 'lucide-react';
+import { Loader2, Plus, Search, Pencil, Trash2, X, Eye, LayoutGrid, FileSpreadsheet } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '@lib/api';
+import { downloadFile } from '@lib/download';
 import { useAuthStore } from '@stores/authStore';
 import { Button } from '@components/ui/button';
 import { Input } from '@components/ui/input';
@@ -85,6 +86,7 @@ export default function RisksPage() {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [editingRisk, setEditingRisk] = useState<Risk | null>(null);
   const [deletingRisk, setDeletingRisk] = useState<Risk | null>(null);
+  const [exporting, setExporting] = useState(false);
 
   const PAGE_SIZE = 25;
 
@@ -180,7 +182,22 @@ export default function RisksPage() {
     }
   };
 
+  const handleExport = async () => {
+    if (!projectFilter) return;
+    setExporting(true);
+    setError(null);
+    try {
+      await downloadFile(`/reports/projects/${projectFilter}/risks.xlsx`, `riesgos-${projectFilter}.xlsx`);
+    } catch (err: unknown) {
+      const resp = (err as { response?: { data?: { message?: string } } })?.response?.data;
+      setError(resp?.message ?? 'Error al exportar los riesgos');
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const totalPages = Math.ceil(totalCount / PAGE_SIZE);
+  const selectedProject = projects.find((p) => p.id === projectFilter);
 
   return (
     <div className="space-y-6">
@@ -191,16 +208,30 @@ export default function RisksPage() {
             Registro y seguimiento de riesgos identificados ({totalCount} total)
           </p>
         </div>
-        {canManage && (
-          <Button
-            onClick={() => setShowCreateModal(true)}
-            className="bg-[#1B3A5C] text-white hover:bg-[#1B3A5C]/90"
-            size="lg"
-          >
-            <Plus className="size-4" />
-            Nuevo Riesgo
-          </Button>
-        )}
+        <div className="flex flex-wrap gap-2">
+          {projectFilter && (
+            <Button
+              onClick={handleExport}
+              disabled={exporting}
+              className="bg-[#E8A838] text-white hover:bg-[#E8A838]/90"
+              size="lg"
+              title={selectedProject ? `Exportar riesgos de ${selectedProject.name}` : 'Exportar'}
+            >
+              {exporting ? <Loader2 className="size-4 animate-spin" /> : <FileSpreadsheet className="size-4" />}
+              Exportar Matriz
+            </Button>
+          )}
+          {canManage && (
+            <Button
+              onClick={() => setShowCreateModal(true)}
+              className="bg-[#1B3A5C] text-white hover:bg-[#1B3A5C]/90"
+              size="lg"
+            >
+              <Plus className="size-4" />
+              Nuevo Riesgo
+            </Button>
+          )}
+        </div>
       </div>
 
       {/* Filtros */}

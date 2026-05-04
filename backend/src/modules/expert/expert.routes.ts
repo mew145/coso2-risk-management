@@ -18,3 +18,9 @@ expertRouter.get(
   requireRole('ADMIN', 'GERENTE', 'SUPERVISOR', 'AUDITOR'),
   (req, res, next) => expertController.getLatest(req, res, next),
 );
+
+expertRouter.post(
+  '/instances/:id/sensitivity',
+  requireRole('ADMIN', 'GERENTE', 'SUPERVISOR', 'AUDITOR'),
+  (req, res, next) => expertController.sensitivity(req, res, next),
+);

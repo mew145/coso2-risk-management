@@ -63,6 +63,7 @@ enum AuditAction {
   LOGOUT
   LOGIN_FAILED
   ACCOUNT_LOCKED
+  EXPORT
 }
 
 // ─── Auth & Users ─────────────────────────────────────────────────────────────
@@ -218,6 +219,8 @@ model CosoComponent {
   risks       Risk[]
   kris        KRI[]
   fuzzyRules  FuzzyRule[]
+  outputMFs   ComponentOutputMF[]
+  engineConfig FuzzyEngineConfig?
 
   @@map("coso_components")
 }
@@ -431,11 +434,64 @@ model ExpertDiagnosis {
   componentResults  Json
   overallAssessment String
   recommendations   Json
+  firingTrace       Json?
+  uncertainty       Json?
+  warnings          Json?
+  engineVersion     String?               @default("v1")
   createdAt         DateTime              @default(now())
 
   instance          QuestionnaireInstance @relation(fields: [instanceId], references: [id])
 
   @@map("expert_diagnoses")
+}
+
+// Output MFs per component (overrides hardcoded defaults)
+model ComponentOutputMF {
+  id          String        @id @default(uuid()) @db.Uuid
+  componentId String        @db.Uuid
+  name        String        // "Deficiente" | "Aceptable" | "Satisfactorio"
+  type        String        // "triangular" | "trapezoidal" | "gaussian" | "bell" | "singleton"
+  parameters  Json          // [a, b, c] or [a, b, c, d] or [c, sigma] etc.
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  component   CosoComponent @relation(fields: [componentId], references: [id])
+
+  @@unique([componentId, name])
+  @@map("component_output_mfs")
+}
+
+// Per-component engine configuration (t-norm, defuzz method, aggregation)
+model FuzzyEngineConfig {
+  id                  String        @id @default(uuid()) @db.Uuid
+  componentId         String        @unique @db.Uuid
+  tNorm               String        @default("min")       // "min"|"product"|"lukasiewicz"
+  tConorm             String        @default("max")       // "max"|"bounded_sum"|"algebraic_sum"
+  defuzzMethod        String        @default("centroid")  // "centroid"|"mom"|"som"|"lom"|"bisector"|"weighted_avg"
+  aggregationOperator String        @default("owa")       // "owa"|"weighted_mean"|"min"|"max"
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+
+  component           CosoComponent @relation(fields: [componentId], references: [id])
+
+  @@map("fuzzy_engine_configs")
+}
+
+// Rule-based recommendation engine (antecedent uses same tree grammar as FuzzyRule)
+model RecommendationRule {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String
+  scope       String                // "component" | "factor" | "global"
+  scopeId     String?  @db.Uuid    // componentId or factorId when scope != "global"
+  antecedents Json                  // RuleNode tree grammar
+  templateEs  String                // "Fortalecer ${componentName} (puntaje ${score})"
+  severity    String                // "critical" | "warning" | "info"
+  minMu       Float    @default(0.5)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("recommendation_rules")
 }
 
 // ─── Notifications ────────────────────────────────────────────────────────────

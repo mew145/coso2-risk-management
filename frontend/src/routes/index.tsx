@@ -25,6 +25,10 @@ const RisksPage = lazy(() => import('@pages/risks/RisksPage'));
 const RiskDetailPage = lazy(() => import('@pages/risks/RiskDetailPage'));
 const KRIsPage = lazy(() => import('@pages/kri/KRIsPage'));
 const KRIDetailPage = lazy(() => import('@pages/kri/KRIDetailPage'));
+const ReportesPage = lazy(() => import('@pages/reports/ReportesPage'));
+const EjecutivoDashboardPage = lazy(() => import('@pages/dashboard/DashboardPage'));
+const AuditLogPage = lazy(() => import('@pages/admin/AuditLogPage'));
+const ExpertConfigPage = lazy(() => import('@pages/admin/ExpertConfigPage'));
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { isAuthenticated } = useAuthStore();
@@ -77,8 +81,11 @@ export function AppRoutes() {
           <Route path="/risks/:id" element={<RiskDetailPage />} />
           <Route path="/kri" element={<KRIsPage />} />
           <Route path="/kri/:id" element={<KRIDetailPage />} />
-          <Route path="/reports" element={<div>Reportes</div>} />
+          <Route path="/reportes" element={<ReportesPage />} />
+          <Route path="/dashboard-ejecutivo" element={<EjecutivoDashboardPage />} />
           <Route path="/admin/users" element={<UsersPage />} />
+          <Route path="/admin/audit" element={<AuditLogPage />} />
+          <Route path="/admin/expert" element={<ExpertConfigPage />} />
           <Route path="/settings" element={<div>Configuración</div>} />
           <Route path="/profile" element={<ProfilePage />} />
           <Route path="/notifications" element={<div>Notificaciones</div>} />

@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, RefreshCw, AlertTriangle, Info, Loader2, Sparkles } from 'lucide-react';
+import { ArrowLeft, RefreshCw, AlertTriangle, Info, Loader2, Sparkles, FileDown, FileSpreadsheet } from 'lucide-react';
 import { api } from '@lib/api';
+import { downloadFile } from '@lib/download';
 import { Button } from '@components/ui/button';
 import { Card, CardContent } from '@components/ui/card';
 import { LoadingSpinner } from '@components/shared/LoadingSpinner';
 import { ErrorMessage } from '@components/shared/ErrorMessage';
+import { InferenceTrace } from '@components/expert/InferenceTrace';
+import { SensitivityWidget } from '@components/expert/SensitivityWidget';
 import type {
   ApiResponse,
   ComponentResult,
@@ -96,6 +99,7 @@ export default function InstanceDiagnosisPage() {
   const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [generating, setGenerating] = useState(false);
+  const [downloading, setDownloading] = useState<'pdf' | 'xlsx' | null>(null);
 
   const fetchDiagnosis = useCallback(async () => {
     if (!id) return;
@@ -111,6 +115,24 @@ export default function InstanceDiagnosisPage() {
   }, [id]);
 
   useEffect(() => { fetchDiagnosis(); }, [fetchDiagnosis]);
+
+  const handleDownload = async (kind: 'pdf' | 'xlsx') => {
+    if (!id) return;
+    setDownloading(kind);
+    setError(null);
+    try {
+      if (kind === 'pdf') {
+        await downloadFile(`/reports/instances/${id}/diagnosis.pdf`, `diagnostico-${id}.pdf`);
+      } else {
+        await downloadFile(`/reports/instances/${id}/responses.xlsx`, `respuestas-${id}.xlsx`);
+      }
+    } catch (err: unknown) {
+      const resp = (err as { response?: { data?: { message?: string } } })?.response?.data;
+      setError(resp?.message ?? 'Error al descargar el reporte');
+    } finally {
+      setDownloading(null);
+    }
+  };
 
   const handleGenerate = async () => {
     if (!id) return;
@@ -167,10 +189,28 @@ export default function InstanceDiagnosisPage() {
               Generado: {new Date(diagnosis.createdAt).toLocaleString()}
             </p>
           </div>
-          <Button onClick={handleGenerate} disabled={generating} variant="outline">
-            {generating ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
-            Regenerar
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              onClick={() => handleDownload('pdf')}
+              disabled={downloading !== null}
+              className="bg-[#E8A838] text-white hover:bg-[#E8A838]/90"
+            >
+              {downloading === 'pdf' ? <Loader2 className="size-4 animate-spin" /> : <FileDown className="size-4" />}
+              Descargar PDF
+            </Button>
+            <Button
+              onClick={() => handleDownload('xlsx')}
+              disabled={downloading !== null}
+              variant="outline"
+            >
+              {downloading === 'xlsx' ? <Loader2 className="size-4 animate-spin" /> : <FileSpreadsheet className="size-4" />}
+              Descargar Excel
+            </Button>
+            <Button onClick={handleGenerate} disabled={generating} variant="outline">
+              {generating ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
+              Regenerar
+            </Button>
+          </div>
         </div>
       </div>
 
@@ -221,6 +261,25 @@ export default function InstanceDiagnosisPage() {
           ))}
         </div>
       </div>
+
+      {diagnosis.firingTrace && diagnosis.firingTrace.length > 0 && (
+        <div>
+          <h2 className="mb-3 text-lg font-semibold">Trazabilidad de Inferencia</h2>
+          <InferenceTrace
+            componentResults={diagnosis.componentResults}
+            firingTrace={diagnosis.firingTrace}
+            uncertainty={diagnosis.uncertainty ?? {}}
+            warnings={diagnosis.warnings ?? []}
+          />
+        </div>
+      )}
+
+      {diagnosis.firingTrace && diagnosis.firingTrace.length > 0 && (
+        <div>
+          <h2 className="mb-3 text-lg font-semibold">Análisis de Sensibilidad</h2>
+          <SensitivityWidget instanceId={id!} factorResults={diagnosis.factorResults} />
+        </div>
+      )}
 
       <div>
         <h2 className="mb-3 text-lg font-semibold">Recomendaciones</h2>
