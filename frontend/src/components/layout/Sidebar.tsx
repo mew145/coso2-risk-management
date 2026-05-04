@@ -12,7 +12,6 @@ import {
   LayoutDashboard,
   Settings,
   ShieldAlert,
-  TrendingUp,
   Users,
 } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
@@ -31,7 +30,6 @@ const navItems = [
   { to: '/questionnaires', icon: BookOpen, label: 'Cuestionarios' },
   { to: '/risks', icon: ShieldAlert, label: 'Riesgos' },
   { to: '/kri', icon: BarChart3, label: 'KRI' },
-  { to: '/dashboard-ejecutivo', icon: TrendingUp, label: 'Dashboard Ejec.' },
   { to: '/reportes', icon: FileText, label: 'Reportes' },
 ];
 

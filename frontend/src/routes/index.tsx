@@ -26,7 +26,6 @@ const RiskDetailPage = lazy(() => import('@pages/risks/RiskDetailPage'));
 const KRIsPage = lazy(() => import('@pages/kri/KRIsPage'));
 const KRIDetailPage = lazy(() => import('@pages/kri/KRIDetailPage'));
 const ReportesPage = lazy(() => import('@pages/reports/ReportesPage'));
-const EjecutivoDashboardPage = lazy(() => import('@pages/dashboard/DashboardPage'));
 const AuditLogPage = lazy(() => import('@pages/admin/AuditLogPage'));
 const ExpertConfigPage = lazy(() => import('@pages/admin/ExpertConfigPage'));
 
@@ -82,7 +81,6 @@ export function AppRoutes() {
           <Route path="/kri" element={<KRIsPage />} />
           <Route path="/kri/:id" element={<KRIDetailPage />} />
           <Route path="/reportes" element={<ReportesPage />} />
-          <Route path="/dashboard-ejecutivo" element={<EjecutivoDashboardPage />} />
           <Route path="/admin/users" element={<UsersPage />} />
           <Route path="/admin/audit" element={<AuditLogPage />} />
           <Route path="/admin/expert" element={<ExpertConfigPage />} />
