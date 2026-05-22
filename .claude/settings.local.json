@@ -3,7 +3,14 @@
     "allow": [
       "Bash(python _parse_pdf.py)",
       "Bash(git add *)",
-      "Bash(git commit *)"
+      "Bash(git commit *)",
+      "Bash(npx tsc *)",
+      "Bash(pnpm --version)",
+      "Bash(Get-ChildItem -Path \"c:\\\\deltaconsult\\\\backend\\\\src\\\\modules\" -Directory)",
+      "Bash(Select-Object Name)",
+      "Bash(Get-ChildItem -Path \"c:\\\\deltaconsult\\\\backend\\\\prisma\" -Recurse)",
+      "Bash(Select-Object FullName)",
+      "Bash(Get-ChildItem -Path \"c:\\\\deltaconsult\\\\frontend\\\\src\" -Recurse -Directory)"
     ]
   }
 }

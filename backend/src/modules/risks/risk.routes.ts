@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { authenticate } from '../../middleware/auth.middleware.js';
 import { requireRole } from '../../middleware/rbac.middleware.js';
 import { validate, validateQuery } from '../../middleware/validation.middleware.js';
+import { idempotency } from '../../middleware/idempotency.middleware.js';
 import {
   CreateRiskDto,
   UpdateRiskDto,
@@ -32,6 +33,7 @@ riskRouter.get(
 riskRouter.post(
   '/',
   requireRole('ADMIN', 'GERENTE'),
+  idempotency,
   validate(CreateRiskDto),
   (req, res, next) => riskController.create(req, res, next),
 );

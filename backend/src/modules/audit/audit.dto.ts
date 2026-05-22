@@ -11,4 +11,14 @@ export const AuditLogQueryDto = z.object({
   dateTo: z.string().optional(),
 });
 
+export const AuditLogExportQueryDto = z.object({
+  format: z.enum(['xlsx', 'csv']).default('xlsx'),
+  entityType: z.string().max(100).optional(),
+  action: z.nativeEnum(AuditAction).optional(),
+  userId: z.string().uuid().optional(),
+  dateFrom: z.string().optional(),
+  dateTo: z.string().optional(),
+});
+
 export type AuditLogQueryInput = z.infer<typeof AuditLogQueryDto>;
+export type AuditLogExportQueryInput = z.infer<typeof AuditLogExportQueryDto>;

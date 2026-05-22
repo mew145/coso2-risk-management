@@ -1,8 +1,9 @@
 import { z } from 'zod';
+import { emailField } from '../../shared/utils/zodHelpers.js';
 
 export const CreateUserDto = z.object({
-  fullName: z.string().min(2, 'El nombre debe tener al menos 2 caracteres').max(255),
-  email: z.string().email('Correo electrónico inválido'),
+  fullName: z.string().trim().min(2, 'El nombre debe tener al menos 2 caracteres').max(200),
+  email: emailField(),
   role: z.enum(['ADMIN', 'GERENTE', 'SUPERVISOR', 'AUDITOR', 'CONSULTOR'], {
     error: 'Rol inválido',
   }),
@@ -10,6 +11,7 @@ export const CreateUserDto = z.object({
   password: z
     .string()
     .min(8, 'La contraseña debe tener al menos 8 caracteres')
+    .max(128)
     .regex(/[A-Z]/, 'Debe contener al menos una letra mayúscula')
     .regex(/[a-z]/, 'Debe contener al menos una letra minúscula')
     .regex(/[0-9]/, 'Debe contener al menos un número')
@@ -19,15 +21,23 @@ export const CreateUserDto = z.object({
 });
 
 export const UpdateUserDto = z.object({
-  fullName: z.string().min(2, 'El nombre debe tener al menos 2 caracteres').max(255).optional(),
-  email: z.string().email('Correo electrónico inválido').optional(),
+  fullName: z.string().trim().min(2, 'El nombre debe tener al menos 2 caracteres').max(200).optional(),
+  email: emailField().optional(),
   role: z.enum(['ADMIN', 'GERENTE', 'SUPERVISOR', 'AUDITOR', 'CONSULTOR']).optional(),
   isActive: z.boolean().optional(),
 });
 
 export const UpdateProfileDto = z.object({
-  fullName: z.string().min(2, 'El nombre debe tener al menos 2 caracteres').max(255).optional(),
-  avatarUrl: z.string().url('URL de avatar inválida').nullable().optional(),
+  fullName: z.string().trim().min(2, 'El nombre debe tener al menos 2 caracteres').max(200).optional(),
+  avatarUrl: z
+    .string()
+    .max(2048)
+    .refine(
+      (v) => v === '' || /^https?:\/\//.test(v) || v.startsWith('/uploads/'),
+      'URL de avatar inválida',
+    )
+    .nullable()
+    .optional(),
 });
 
 export const UpdateRoleDto = z.object({

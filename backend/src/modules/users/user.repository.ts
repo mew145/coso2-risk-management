@@ -15,6 +15,8 @@ const userSelect = {
   avatarUrl: true,
   role: true,
   isActive: true,
+  emailVerified: true,
+  totpEnabled: true,
   createdAt: true,
   updatedAt: true,
   deletedAt: true,

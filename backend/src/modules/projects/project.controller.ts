@@ -46,7 +46,8 @@ export class ProjectController {
   async findById(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const id = req.params.id as string;
-      const project = await projectService.findById(id);
+      const { userId, role } = getUser(req);
+      const project = await projectService.findById(id, userId, role);
       res.json(successResponse(project, 'Proyecto obtenido exitosamente'));
     } catch (err) {
       next(err);
@@ -87,6 +88,17 @@ export class ProjectController {
       const ipAddress = Array.isArray(req.ip) ? req.ip[0] : req.ip;
       const project = await projectService.assignTeam(id, dto, userId, ipAddress);
       res.json(successResponse(project, 'Equipo asignado exitosamente'));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async getTeam(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const id = req.params.id as string;
+      const { userId, role } = getUser(req);
+      const team = await projectService.getProjectTeam(id, userId, role);
+      res.json(successResponse(team, 'Equipo del proyecto obtenido exitosamente'));
     } catch (err) {
       next(err);
     }

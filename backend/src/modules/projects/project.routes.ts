@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { authenticate } from '../../middleware/auth.middleware.js';
 import { requireRole } from '../../middleware/rbac.middleware.js';
 import { validate, validateQuery } from '../../middleware/validation.middleware.js';
+import { idempotency } from '../../middleware/idempotency.middleware.js';
 import { CreateProjectDto, UpdateProjectDto, ChangeStatusDto, AssignTeamDto, ProjectQueryDto } from './project.dto.js';
 import { projectController } from './project.controller.js';
 
@@ -19,6 +20,7 @@ projectRouter.get(
 projectRouter.post(
   '/',
   requireRole('ADMIN', 'GERENTE'),
+  idempotency,
   validate(CreateProjectDto),
   (req, res, next) => projectController.create(req, res, next),
 );
@@ -41,6 +43,12 @@ projectRouter.patch(
   requireRole('ADMIN', 'GERENTE', 'SUPERVISOR'),
   validate(ChangeStatusDto),
   (req, res, next) => projectController.changeStatus(req, res, next),
+);
+
+projectRouter.get(
+  '/:id/team',
+  requireRole('ADMIN', 'GERENTE', 'SUPERVISOR', 'AUDITOR'),
+  (req, res, next) => projectController.getTeam(req, res, next),
 );
 
 projectRouter.put(

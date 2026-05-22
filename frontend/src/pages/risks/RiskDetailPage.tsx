@@ -5,6 +5,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { ArrowLeft, Loader2, Plus, Pencil, Trash2, X, Calendar, User as UserIcon, ShieldAlert } from 'lucide-react';
 import { api } from '@lib/api';
+import { toast, toastError } from '@lib/toast';
 import { useAuthStore } from '@stores/authStore';
 import { Button } from '@components/ui/button';
 import { Card, CardContent } from '@components/ui/card';
@@ -13,6 +14,7 @@ import { Label } from '@components/ui/label';
 import { LoadingSpinner } from '@components/shared/LoadingSpinner';
 import { ErrorMessage } from '@components/shared/ErrorMessage';
 import { RiskLevelBadge } from './RisksPage';
+import { FileAttachmentsCard } from '@components/files/FileAttachments';
 import type {
   ApiResponse,
   RiskDetail,
@@ -34,12 +36,42 @@ const MITIGATION_COLORS: Record<MitigationStatus, string> = {
   VENCIDO: 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300',
 };
 
-const planSchema = z.object({
-  proposedActions: z.string().min(5, 'Mínimo 5 caracteres').max(2000),
-  deadline: z.string().optional().or(z.literal('')),
-  expectedResidualRisk: z.string().max(500).optional().or(z.literal('')),
-  followUpStatus: z.enum(['PENDIENTE', 'EN_CURSO', 'COMPLETADO', 'VENCIDO']).optional(),
-});
+const PROGRESS_PCT: Record<MitigationStatus, number> = {
+  PENDIENTE: 0,
+  EN_CURSO: 50,
+  COMPLETADO: 100,
+  VENCIDO: 100,
+};
+
+const PROGRESS_BAR_COLOR: Record<MitigationStatus, string> = {
+  PENDIENTE: 'var(--ds-fg-subtle, #8a94a4)',
+  EN_CURSO: 'var(--color-status-blue)',
+  COMPLETADO: 'var(--color-status-green)',
+  VENCIDO: 'var(--color-status-red)',
+};
+
+const planSchema = z
+  .object({
+    proposedActions: z.string().trim().min(5, 'Mínimo 5 caracteres').max(2000),
+    deadline: z.string().optional().or(z.literal('')),
+    expectedResidualRisk: z.string().trim().max(500).optional().or(z.literal('')),
+    followUpStatus: z.enum(['PENDIENTE', 'EN_CURSO', 'COMPLETADO', 'VENCIDO']).optional(),
+  })
+  .refine(
+    (d) => {
+      if (!d.deadline) return true;
+      // Permitir hoy o futuro — pasado solo si status es COMPLETADO/VENCIDO
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      const dl = new Date(d.deadline);
+      if (dl >= today) return true;
+      return d.followUpStatus === 'COMPLETADO' || d.followUpStatus === 'VENCIDO';
+    },
+    {
+      message: 'Fecha pasada solo permitida para planes COMPLETADOS o VENCIDOS',
+      path: ['deadline'],
+    },
+  );
 type PlanInput = z.infer<typeof planSchema>;
 
 export default function RiskDetailPage() {
@@ -75,10 +107,22 @@ export default function RiskDetailPage() {
     try {
       await api.delete(`/risks/mitigation-plans/${deletingPlan.id}`);
       setDeletingPlan(null);
+      toast.success('Plan de mitigación eliminado');
       load();
-    } catch {
+    } catch (err) {
       setError('Error al eliminar el plan');
       setDeletingPlan(null);
+      toastError(err, 'Error al eliminar el plan');
+    }
+  };
+
+  const updatePlanStatus = async (planId: string, status: MitigationStatus) => {
+    try {
+      await api.put(`/risks/mitigation-plans/${planId}`, { followUpStatus: status });
+      toast.success(`Plan marcado como ${MITIGATION_LABELS[status]}`);
+      load();
+    } catch (err) {
+      toastError(err, 'No se pudo actualizar el estado');
     }
   };
 
@@ -169,52 +213,134 @@ export default function RiskDetailPage() {
             )}
           </div>
 
+          {risk.mitigationPlans.length > 0 && (() => {
+            const total = risk.mitigationPlans.length;
+            const completed = risk.mitigationPlans.filter((p) => p.followUpStatus === 'COMPLETADO').length;
+            const overdue = risk.mitigationPlans.filter((p) => p.followUpStatus === 'VENCIDO').length;
+            const inProgress = risk.mitigationPlans.filter((p) => p.followUpStatus === 'EN_CURSO').length;
+            const overallPct = Math.round(
+              risk.mitigationPlans.reduce((s, p) => s + PROGRESS_PCT[p.followUpStatus], 0) / total,
+            );
+            return (
+              <div className="mb-4 rounded-md border p-3 bg-muted/30">
+                <div className="mb-2 flex items-center justify-between text-xs">
+                  <span className="font-medium text-foreground">Progreso global de mitigación</span>
+                  <span className="tabular-nums font-semibold text-foreground">{overallPct}%</span>
+                </div>
+                <div className="h-2 w-full rounded-full bg-muted overflow-hidden">
+                  <div
+                    className="h-full rounded-full transition-all"
+                    style={{
+                      width: `${overallPct}%`,
+                      background: overdue > 0
+                        ? 'var(--color-status-red)'
+                        : completed === total
+                          ? 'var(--color-status-green)'
+                          : 'var(--color-status-blue)',
+                    }}
+                  />
+                </div>
+                <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-muted-foreground">
+                  <span>✓ Completados: <strong className="text-foreground">{completed}</strong></span>
+                  <span>↻ En curso: <strong className="text-foreground">{inProgress}</strong></span>
+                  {overdue > 0 && <span className="text-[var(--color-status-red)]">⚠ Vencidos: <strong>{overdue}</strong></span>}
+                  <span>Total: <strong className="text-foreground">{total}</strong></span>
+                </div>
+              </div>
+            );
+          })()}
+
           {risk.mitigationPlans.length === 0 ? (
             <div className="py-8 text-center text-sm text-muted-foreground">
               Sin planes de mitigación registrados
             </div>
           ) : (
             <div className="space-y-3">
-              {risk.mitigationPlans.map((plan) => (
-                <div key={plan.id} className="rounded-md border p-4">
-                  <div className="flex items-start justify-between gap-4">
-                    <div className="flex-1">
-                      <p className="whitespace-pre-wrap text-sm text-foreground">{plan.proposedActions}</p>
-                      <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-                        <span className={`inline-flex items-center rounded-full px-2 py-0.5 font-medium ${MITIGATION_COLORS[plan.followUpStatus]}`}>
-                          {MITIGATION_LABELS[plan.followUpStatus]}
-                        </span>
-                        {plan.deadline && (
-                          <span className="flex items-center gap-1">
-                            <Calendar className="size-3" />
-                            {formatDate(plan.deadline)}
+              {risk.mitigationPlans.map((plan) => {
+                const pct = PROGRESS_PCT[plan.followUpStatus];
+                const barColor = PROGRESS_BAR_COLOR[plan.followUpStatus];
+                return (
+                  <div key={plan.id} className="rounded-md border p-4">
+                    <div className="flex items-start justify-between gap-4">
+                      <div className="flex-1 min-w-0">
+                        <p className="whitespace-pre-wrap text-sm text-foreground">{plan.proposedActions}</p>
+                        <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+                          <span className={`inline-flex items-center rounded-full px-2 py-0.5 font-medium ${MITIGATION_COLORS[plan.followUpStatus]}`}>
+                            {MITIGATION_LABELS[plan.followUpStatus]}
                           </span>
-                        )}
-                        {plan.expectedResidualRisk && (
-                          <span className="flex items-center gap-1">
-                            <UserIcon className="size-3" />
-                            Residual: {plan.expectedResidualRisk}
-                          </span>
+                          {plan.deadline && (
+                            <span className="flex items-center gap-1">
+                              <Calendar className="size-3" />
+                              {formatDate(plan.deadline)}
+                            </span>
+                          )}
+                          {plan.expectedResidualRisk && (
+                            <span className="flex items-center gap-1">
+                              <UserIcon className="size-3" />
+                              Residual: {plan.expectedResidualRisk}
+                            </span>
+                          )}
+                        </div>
+                        {/* Progress bar per plan */}
+                        <div className="mt-3">
+                          <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
+                            <div
+                              className="h-full rounded-full transition-all"
+                              style={{ width: `${pct}%`, background: barColor }}
+                            />
+                          </div>
+                        </div>
+                        {/* Quick status transitions */}
+                        {canManage && plan.followUpStatus !== 'COMPLETADO' && (
+                          <div className="mt-3 flex flex-wrap gap-1.5">
+                            {plan.followUpStatus === 'PENDIENTE' && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => updatePlanStatus(plan.id, 'EN_CURSO')}
+                                className="h-7 px-2 text-[11.5px]"
+                              >
+                                Iniciar
+                              </Button>
+                            )}
+                            {plan.followUpStatus === 'EN_CURSO' && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => updatePlanStatus(plan.id, 'COMPLETADO')}
+                                className="h-7 px-2 text-[11.5px] border-green-500 text-green-700 hover:bg-green-50 dark:text-green-400 dark:hover:bg-green-900/20"
+                              >
+                                Marcar completado
+                              </Button>
+                            )}
+                          </div>
                         )}
                       </div>
+                      {canManage && (
+                        <div className="flex items-center gap-1">
+                          <Button variant="ghost" size="icon-sm" title="Editar" onClick={() => setEditingPlan(plan)}>
+                            <Pencil className="size-4" />
+                          </Button>
+                          <Button variant="ghost" size="icon-sm" title="Eliminar" onClick={() => setDeletingPlan(plan)}>
+                            <Trash2 className="size-4 text-red-500" />
+                          </Button>
+                        </div>
+                      )}
                     </div>
-                    {canManage && (
-                      <div className="flex items-center gap-1">
-                        <Button variant="ghost" size="icon-sm" title="Editar" onClick={() => setEditingPlan(plan)}>
-                          <Pencil className="size-4" />
-                        </Button>
-                        <Button variant="ghost" size="icon-sm" title="Eliminar" onClick={() => setDeletingPlan(plan)}>
-                          <Trash2 className="size-4 text-red-500" />
-                        </Button>
-                      </div>
-                    )}
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </CardContent>
       </Card>
+
+      <FileAttachmentsCard
+        entityType="Risk"
+        entityId={risk.id}
+        readOnly={!canManage}
+        title="Evidencias y Archivos"
+      />
 
       {showCreatePlan && (
         <MitigationPlanFormModal

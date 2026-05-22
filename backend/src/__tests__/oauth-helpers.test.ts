@@ -6,6 +6,7 @@ vi.mock('../config/prisma.js', () => ({
   prisma: {
     user: {
       findUnique: vi.fn(),
+      update: vi.fn(),
     },
     oAuthAccount: {
       findUnique: vi.fn(),

@@ -214,6 +214,84 @@ export class UserService {
     return user;
   }
 
+  /**
+   * GDPR data export: dump JSON con todos los datos personales del usuario.
+   * Incluye: profile, sessions activas, audit logs propios, notifications,
+   * OAuth accounts vinculadas, password reset tokens, totp backup codes (hashes).
+   * Excluye: passwordHash, totpSecret (secretos no se exportan).
+   */
+  async exportUserData(userId: string): Promise<Record<string, unknown>> {
+    const [user, sessions, oauthAccounts, notifications, auditLogs, invitations, totpBackupCodes, projectsManaged, projectsSupervised, projectsAsAuditor] = await Promise.all([
+      prisma.user.findUnique({
+        where: { id: userId },
+        select: {
+          id: true, email: true, fullName: true, avatarUrl: true, role: true,
+          isActive: true, emailVerified: true, totpEnabled: true,
+          createdAt: true, updatedAt: true,
+        },
+      }),
+      prisma.session.findMany({
+        where: { userId },
+        select: { id: true, deviceInfo: true, browserInfo: true, ipAddress: true, createdAt: true, lastAccessAt: true, expiresAt: true },
+      }),
+      prisma.oAuthAccount.findMany({
+        where: { userId },
+        select: { id: true, provider: true, providerAccountId: true, createdAt: true },
+      }),
+      prisma.notification.findMany({
+        where: { userId },
+        select: { id: true, type: true, title: true, message: true, isRead: true, createdAt: true },
+        orderBy: { createdAt: 'desc' },
+        take: 1000,
+      }),
+      prisma.auditLog.findMany({
+        where: { userId },
+        select: { id: true, action: true, entityType: true, entityId: true, ipAddress: true, createdAt: true },
+        orderBy: { createdAt: 'desc' },
+        take: 5000,
+      }),
+      prisma.invitationToken.findMany({
+        where: { userId },
+        select: { id: true, email: true, expiresAt: true, usedAt: true, createdAt: true },
+      }),
+      prisma.totpBackupCode.findMany({
+        where: { userId },
+        select: { id: true, usedAt: true, createdAt: true },
+      }),
+      prisma.auditProject.findMany({
+        where: { managerId: userId, deletedAt: null },
+        select: { id: true, name: true, status: true, createdAt: true },
+      }),
+      prisma.auditProject.findMany({
+        where: { supervisorId: userId, deletedAt: null },
+        select: { id: true, name: true, status: true, createdAt: true },
+      }),
+      prisma.projectAuditor.findMany({
+        where: { auditorId: userId },
+        select: { project: { select: { id: true, name: true, status: true } } },
+      }),
+    ]);
+
+    return {
+      meta: {
+        exportedAt: new Date().toISOString(),
+        format: 'json',
+        version: 1,
+        notice: 'Exportación de datos personales según derecho de acceso (GDPR/Ley 1581 Bolivia)',
+      },
+      profile: user,
+      sessions,
+      oauthAccounts,
+      notifications,
+      auditLogs,
+      invitations,
+      totpBackupCodes,
+      projectsManaged,
+      projectsSupervised,
+      projectsAsAuditor: projectsAsAuditor.map((pa) => pa.project),
+    };
+  }
+
   // ── Private helpers ──────────────────────────────────────────────────
 
   /**

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { authenticate } from '../../middleware/auth.middleware.js';
 import { requireRole } from '../../middleware/rbac.middleware.js';
 import { validate, validateQuery } from '../../middleware/validation.middleware.js';
+import { avatarUpload } from '../../config/storage.js';
 import { CreateUserDto, UpdateUserDto, UpdateProfileDto, UpdateRoleDto, UserQueryDto } from './user.dto.js';
 import { userController } from './user.controller.js';
 
@@ -18,6 +19,15 @@ userRouter.get('/me', (req, res, next) =>
 
 userRouter.put('/me', validate(UpdateProfileDto), (req, res, next) =>
   userController.updateMe(req, res, next),
+);
+
+userRouter.post('/me/avatar', avatarUpload.single('avatar'), (req, res, next) =>
+  userController.uploadAvatar(req, res, next),
+);
+
+// GDPR data export (derecho de acceso). Cualquier user su propia data.
+userRouter.get('/me/export', (req, res, next) =>
+  userController.exportMyData(req, res, next),
 );
 
 // ── Admin-only routes ──────────────────────────────────────────────────

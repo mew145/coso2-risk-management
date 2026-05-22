@@ -1,10 +1,14 @@
 import { prisma } from '../../config/prisma.js';
 import { AppError } from '../../shared/errors/appError.js';
+import { assertProjectAccess } from '../../shared/utils/access.js';
 import {
   riskRepository,
   mitigationPlanRepository,
   computeRiskLevel,
 } from './risk.repository.js';
+import { getIO } from '../../websocket/socket.js';
+import { WS_EVENTS } from '../../websocket/events.js';
+import { notificationService } from '../notifications/notification.service.js';
 import type {
   CreateRiskInput,
   UpdateRiskInput,
@@ -57,12 +61,59 @@ export class RiskService {
       },
     });
 
+    if (riskLevel === RiskLevel.CRITICO || riskLevel === RiskLevel.ALTO) {
+      void this._notifyRiskCritical(risk.id, dto.projectId, dto.description, riskLevel);
+    }
+
     return risk;
+  }
+
+  private async _notifyRiskCritical(
+    riskId: string,
+    projectId: string,
+    description: string,
+    level: RiskLevel,
+  ) {
+    try {
+      const project = await prisma.auditProject.findUnique({
+        where: { id: projectId },
+        select: { managerId: true, supervisorId: true },
+      });
+      if (!project) return;
+
+      const levelLabel = level === RiskLevel.CRITICO ? 'Crítico' : 'Alto';
+      const title = `Riesgo ${levelLabel} identificado`;
+      const shortDesc = description.length > 80 ? `${description.substring(0, 80)}…` : description;
+      const message = `Se identificó un riesgo de nivel ${levelLabel}: "${shortDesc}"`;
+      const metadata = { riskId, level };
+      const io = getIO();
+      const wsPayload = { riskId, level, description };
+
+      const usersToNotify = [...new Set([project.managerId, project.supervisorId].filter(Boolean))] as string[];
+      for (const uid of usersToNotify) {
+        const notif = await notificationService.createForUser(uid, 'RISK_ALERT', title, message, metadata);
+        io.to(`user:${uid}`).emit(WS_EVENTS.NOTIFICATION_NEW, notif);
+        io.to(`user:${uid}`).emit(WS_EVENTS.RISK_CRITICAL, wsPayload);
+      }
+    } catch {
+      // Non-critical path
+    }
   }
 
   async updateRisk(id: string, dto: UpdateRiskInput, userId: string, ipAddress?: string) {
     const existing = await riskRepository.findById(id);
     if (!existing) throw AppError.notFound('Riesgo no encontrado');
+
+    // Optimistic locking: si cliente envió expectedVersion, verificar match
+    if (dto.expectedVersion !== undefined &&
+        (existing as { version?: number }).version !== undefined &&
+        (existing as { version: number }).version !== dto.expectedVersion) {
+      throw new AppError(
+        'El riesgo fue modificado por otro usuario. Refresca la página y vuelve a intentar.',
+        409,
+        'STALE_VERSION',
+      );
+    }
 
     if (dto.componentId && dto.componentId !== existing.componentId) {
       const component = await prisma.cosoComponent.findUnique({
@@ -111,6 +162,13 @@ export class RiskService {
       });
     }
 
+    const levelEscalated =
+      riskLevel !== existing.riskLevel &&
+      (riskLevel === RiskLevel.CRITICO || riskLevel === RiskLevel.ALTO);
+    if (levelEscalated) {
+      void this._notifyRiskCritical(id, existing.projectId, existing.description, riskLevel);
+    }
+
     return risk;
   }
 
@@ -137,9 +195,12 @@ export class RiskService {
     return riskRepository.findAll(params);
   }
 
-  async findById(id: string) {
+  async findById(id: string, userId?: string, role?: string) {
     const risk = await riskRepository.findByIdDetailed(id);
     if (!risk) throw AppError.notFound('Riesgo no encontrado');
+    if (userId && role) {
+      await assertProjectAccess(risk.projectId, userId, role);
+    }
     return risk;
   }
 

@@ -33,6 +33,7 @@ if (env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET) {
               providerAccountId: profile.id,
               email,
               displayName: profile.displayName,
+              avatarUrl: profile.photos?.[0]?.value,
             },
             {
               ipAddress: req.ip,

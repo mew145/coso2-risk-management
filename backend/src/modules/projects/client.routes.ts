@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { authenticate } from '../../middleware/auth.middleware.js';
 import { requireRole } from '../../middleware/rbac.middleware.js';
 import { validate, validateQuery } from '../../middleware/validation.middleware.js';
+import { idempotency } from '../../middleware/idempotency.middleware.js';
 import { CreateClientDto, UpdateClientDto, ClientQueryDto } from './client.dto.js';
 import { clientController } from './client.controller.js';
 
@@ -19,6 +20,7 @@ clientRouter.get(
 clientRouter.post(
   '/',
   requireRole('ADMIN', 'GERENTE'),
+  idempotency,
   validate(CreateClientDto),
   (req, res, next) => clientController.create(req, res, next),
 );

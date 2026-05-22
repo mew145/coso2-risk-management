@@ -69,30 +69,50 @@ enum AuditAction {
 // ─── Auth & Users ─────────────────────────────────────────────────────────────
 
 model User {
-  id                   String    @id @default(uuid()) @db.Uuid
-  email                String    @unique
-  passwordHash         String?
-  fullName             String
-  avatarUrl            String?
-  role                 Role      @default(AUDITOR)
-  isActive             Boolean   @default(true)
-  failedLoginAttempts  Int       @default(0)
-  lockedUntil          DateTime?
-  createdAt            DateTime  @default(now())
-  updatedAt            DateTime  @updatedAt
-  deletedAt            DateTime?
+  id                          String    @id @default(uuid()) @db.Uuid
+  email                       String    @unique
+  passwordHash                String?
+  fullName                    String
+  avatarUrl                   String?
+  role                        Role      @default(AUDITOR)
+  isActive                    Boolean   @default(true)
+  failedLoginAttempts         Int       @default(0)
+  lockedUntil                 DateTime?
+  totpSecret                  String?
+  totpEnabled                 Boolean   @default(false)
+  emailVerified               DateTime?
+  emailVerificationTokenHash  String?   @unique
+  emailVerificationExpiresAt  DateTime?
+  createdAt                   DateTime  @default(now())
+  updatedAt                   DateTime  @updatedAt
+  deletedAt                   DateTime?
 
   sessions             Session[]
   oauthAccounts        OAuthAccount[]
   passwordResetTokens  PasswordResetToken[]
+  invitationTokens     InvitationToken[]
   auditLogs            AuditLog[]
   notifications        Notification[]
   notificationPrefs    NotificationPreference[]
   uploadedFiles        FileRecord[]
   workflowTransitions  WorkflowTransition[]
   backupRecords        BackupRecord[]
+  totpBackupCodes      TotpBackupCode[]
 
   @@map("users")
+}
+
+model TotpBackupCode {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  codeHash  String    @unique
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user      User      @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@map("totp_backup_codes")
 }
 
 model Session {
@@ -108,6 +128,7 @@ model Session {
 
   user          User     @relation(fields: [userId], references: [id])
 
+  @@index([userId])
   @@map("sessions")
 }
 
@@ -121,6 +142,7 @@ model OAuthAccount {
   user              User          @relation(fields: [userId], references: [id])
 
   @@unique([provider, providerAccountId])
+  @@index([userId])
   @@map("oauth_accounts")
 }
 
@@ -134,7 +156,23 @@ model PasswordResetToken {
 
   user       User      @relation(fields: [userId], references: [id])
 
+  @@index([userId])
   @@map("password_reset_tokens")
+}
+
+model InvitationToken {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @db.Uuid
+  tokenHash  String    @unique
+  email      String
+  usedAt     DateTime?
+  expiresAt  DateTime
+  createdAt  DateTime  @default(now())
+
+  user       User      @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@map("invitation_tokens")
 }
 
 // ─── Clients & Projects ───────────────────────────────────────────────────────
@@ -167,6 +205,7 @@ model AuditProject {
   status                ProjectStatus @default(PLANIFICACION)
   managerId             String        @db.Uuid
   supervisorId          String        @db.Uuid
+  version               Int           @default(0)
   createdAt             DateTime      @default(now())
   updatedAt             DateTime      @updatedAt
   deletedAt             DateTime?
@@ -178,6 +217,10 @@ model AuditProject {
   kris                  KRI[]
   workflowTransitions   WorkflowTransition[]
 
+  @@index([clientId])
+  @@index([managerId])
+  @@index([supervisorId])
+  @@index([status])
   @@map("audit_projects")
 }
 
@@ -187,6 +230,7 @@ model ProjectAuditor {
   project    AuditProject @relation(fields: [projectId], references: [id])
 
   @@id([projectId, auditorId])
+  @@index([auditorId])
   @@map("project_auditors")
 }
 
@@ -222,6 +266,7 @@ model CosoComponent {
   outputMFs   ComponentOutputMF[]
   engineConfig FuzzyEngineConfig?
 
+  @@index([templateId])
   @@map("coso_components")
 }
 
@@ -241,6 +286,8 @@ model Factor {
   questions     MainQuestion[]
   membershipFns MembershipFunctionConfig[]
 
+  @@index([componentId])
+  @@index([parentId])
   @@map("factors")
 }
 
@@ -254,6 +301,7 @@ model MainQuestion {
   subQuestions SubQuestion[]
   responses   QuestionResponse[]
 
+  @@index([factorId])
   @@map("main_questions")
 }
 
@@ -266,6 +314,7 @@ model SubQuestion {
   mainQuestion   MainQuestion     @relation(fields: [mainQuestionId], references: [id])
   checks         SubQuestionCheck[]
 
+  @@index([mainQuestionId])
   @@map("sub_questions")
 }
 
@@ -275,8 +324,10 @@ model QuestionnaireInstance {
   templateId  String         @db.Uuid
   auditorId   String         @db.Uuid
   status      ApprovalStatus @default(EN_PROGRESO)
+  dueDate     DateTime?
   createdAt   DateTime       @default(now())
   updatedAt   DateTime       @updatedAt
+  deletedAt   DateTime?
 
   project     AuditProject          @relation(fields: [projectId], references: [id])
   template    QuestionnaireTemplate @relation(fields: [templateId], references: [id])
@@ -284,6 +335,13 @@ model QuestionnaireInstance {
   diagnoses   ExpertDiagnosis[]
   transitions WorkflowTransition[]
 
+  @@index([projectId])
+  @@index([auditorId])
+  @@index([templateId])
+  @@index([status])
+  @@index([deletedAt])
+  @@index([projectId, status, deletedAt])
+  @@index([dueDate, status])
   @@map("questionnaire_instances")
 }
 
@@ -303,6 +361,7 @@ model QuestionResponse {
   subChecks        SubQuestionCheck[]
 
   @@unique([instanceId, mainQuestionId])
+  @@index([mainQuestionId])
   @@map("question_responses")
 }
 
@@ -316,6 +375,7 @@ model SubQuestionCheck {
   subQuestion   SubQuestion      @relation(fields: [subQuestionId], references: [id])
 
   @@unique([responseId, subQuestionId])
+  @@index([subQuestionId])
   @@map("sub_question_checks")
 }
 
@@ -332,6 +392,7 @@ model Risk {
   category            String?
   responsibleUserId   String?      @db.Uuid
   status              String       @default("ABIERTO")
+  version             Int          @default(0)
   createdAt           DateTime     @default(now())
   updatedAt           DateTime     @updatedAt
   deletedAt           DateTime?
@@ -340,6 +401,13 @@ model Risk {
   component           CosoComponent @relation(fields: [componentId], references: [id])
   mitigationPlans     MitigationPlan[]
 
+  @@index([projectId])
+  @@index([componentId])
+  @@index([responsibleUserId])
+  @@index([riskLevel])
+  @@index([status])
+  @@index([projectId, deletedAt])
+  @@index([projectId, riskLevel, deletedAt])
   @@map("risks")
 }
 
@@ -356,6 +424,7 @@ model MitigationPlan {
 
   risk                  Risk     @relation(fields: [riskId], references: [id])
 
+  @@index([riskId])
   @@map("mitigation_plans")
 }
 
@@ -381,6 +450,10 @@ model KRI {
   component   CosoComponent @relation(fields: [componentId], references: [id])
   history     KRIHistory[]
 
+  @@index([projectId])
+  @@index([componentId])
+  @@index([isActive])
+  @@index([projectId, isActive, deletedAt])
   @@map("kris")
 }
 
@@ -393,6 +466,8 @@ model KRIHistory {
 
   kri          KRI       @relation(fields: [kriId], references: [id])
 
+  @@index([kriId])
+  @@index([calculatedAt])
   @@map("kri_history")
 }
 
@@ -409,6 +484,7 @@ model MembershipFunctionConfig {
 
   factor     Factor   @relation(fields: [factorId], references: [id])
 
+  @@index([factorId])
   @@map("membership_function_configs")
 }
 
@@ -424,6 +500,8 @@ model FuzzyRule {
 
   component   CosoComponent @relation(fields: [componentId], references: [id])
 
+  @@index([componentId])
+  @@index([isActive])
   @@map("fuzzy_rules")
 }
 
@@ -442,6 +520,7 @@ model ExpertDiagnosis {
 
   instance          QuestionnaireInstance @relation(fields: [instanceId], references: [id])
 
+  @@index([instanceId])
   @@map("expert_diagnoses")
 }
 
@@ -508,6 +587,8 @@ model Notification {
 
   user      User     @relation(fields: [userId], references: [id])
 
+  @@index([userId, isRead])
+  @@index([userId, createdAt])
   @@map("notifications")
 }
 
@@ -541,6 +622,8 @@ model FileRecord {
 
   uploadedBy     User     @relation(fields: [uploadedById], references: [id])
 
+  @@index([entityType, entityId])
+  @@index([uploadedById])
   @@map("file_records")
 }
 
@@ -560,6 +643,12 @@ model AuditLog {
 
   user            User        @relation(fields: [userId], references: [id])
 
+  @@index([userId])
+  @@index([entityType, entityId])
+  @@index([action])
+  @@index([createdAt])
+  @@index([userId, createdAt])
+  @@index([entityType, entityId, createdAt])
   @@map("audit_logs")
 }
 
@@ -579,6 +668,9 @@ model WorkflowTransition {
   project     AuditProject?         @relation(fields: [projectId], references: [id])
   user        User                  @relation(fields: [userId], references: [id])
 
+  @@index([instanceId])
+  @@index([projectId])
+  @@index([userId])
   @@map("workflow_transitions")
 }
 
@@ -595,5 +687,7 @@ model BackupRecord {
 
   createdBy     User     @relation(fields: [createdById], references: [id])
 
+  @@index([createdById])
+  @@index([createdAt])
   @@map("backup_records")
 }

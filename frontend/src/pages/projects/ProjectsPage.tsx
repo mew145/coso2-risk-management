@@ -2,58 +2,82 @@ import { useCallback, useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Loader2, Plus, Search, Pencil, Trash2, X, Eye, Users } from 'lucide-react';
+import { Loader2, Plus, Pencil, Trash2, X, Eye, Users } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '@lib/api';
 import { useAuthStore } from '@stores/authStore';
 import { Button } from '@components/ui/button';
 import { Input } from '@components/ui/input';
 import { Label } from '@components/ui/label';
-import { Card, CardContent } from '@components/ui/card';
 import { LoadingSpinner } from '@components/shared/LoadingSpinner';
 import { ErrorMessage } from '@components/shared/ErrorMessage';
-import type { ApiResponse, PaginatedResult, AuditProject, Client, User, ProjectStatus } from '../../types/index.js';
+import { PageHead } from '@components/ui/PageHead';
+import { FilterBar } from '@components/ui/FilterBar';
+import { KpiCard } from '@components/ui/KpiCard';
+import type {
+  ApiResponse,
+  DashboardStats,
+  PaginatedResult,
+  AuditProject,
+  Client,
+  User,
+  ProjectStatus,
+} from '../../types/index.js';
 
 // ─── Constantes ───────────────────────────────────────────────────────────────
 
 const STATUS_LABELS: Record<ProjectStatus, string> = {
   PLANIFICACION: 'Planificación',
-  EN_PROGRESO: 'En Progreso',
-  EN_REVISION: 'En Revisión',
-  APROBADO: 'Aprobado',
-  CERRADO: 'Cerrado',
+  EN_PROGRESO:   'En Progreso',
+  EN_REVISION:   'En Revisión',
+  APROBADO:      'Aprobado',
+  CERRADO:       'Cerrado',
 };
 
-const STATUS_COLORS: Record<ProjectStatus, string> = {
-  PLANIFICACION: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300',
-  EN_PROGRESO: 'bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-300',
-  EN_REVISION: 'bg-amber-100 text-amber-700 dark:bg-amber-900 dark:text-amber-300',
-  APROBADO: 'bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300',
-  CERRADO: 'bg-rose-100 text-rose-700 dark:bg-rose-900 dark:text-rose-300',
+const STATUS_COLORS: Record<ProjectStatus, { bg: string; color: string }> = {
+  PLANIFICACION: { bg: 'rgb(100 116 139 / 0.12)', color: 'var(--color-status-slate)' },
+  EN_PROGRESO:   { bg: 'rgb(59 130 246 / 0.12)',  color: 'var(--color-status-blue)' },
+  EN_REVISION:   { bg: 'rgb(245 158 11 / 0.12)',  color: 'var(--color-status-yellow)' },
+  APROBADO:      { bg: 'rgb(16 185 129 / 0.12)',  color: 'var(--color-status-green)' },
+  CERRADO:       { bg: 'rgb(100 116 139 / 0.08)', color: 'var(--ds-fg-subtle, #8a94a4)' },
 };
 
 const ALL_STATUSES: ProjectStatus[] = ['PLANIFICACION', 'EN_PROGRESO', 'EN_REVISION', 'APROBADO', 'CERRADO'];
 
+const PAGE_SIZE = 25;
+
 // ─── Schemas ──────────────────────────────────────────────────────────────────
 
-const projectSchema = z.object({
-  clientId: z.string().min(1, 'Seleccione una empresa cliente'),
-  name: z.string().min(2, 'El nombre debe tener al menos 2 caracteres'),
-  evaluationPeriodStart: z.string().min(1, 'La fecha de inicio es requerida'),
-  evaluationPeriodEnd: z.string().min(1, 'La fecha de fin es requerida'),
-  scope: z.string().optional(),
-  managerId: z.string().min(1, 'Seleccione un gerente'),
-  supervisorId: z.string().min(1, 'Seleccione un supervisor'),
-  auditorIds: z.array(z.string()).optional(),
-});
+const projectSchema = z
+  .object({
+    clientId: z.string().min(1, 'Seleccione una empresa cliente'),
+    name: z.string().trim().min(2, 'El nombre debe tener al menos 2 caracteres').max(200),
+    evaluationPeriodStart: z.string().min(1, 'La fecha de inicio es requerida'),
+    evaluationPeriodEnd: z.string().min(1, 'La fecha de fin es requerida'),
+    scope: z.string().trim().max(2000).optional(),
+    managerId: z.string().min(1, 'Seleccione un gerente'),
+    supervisorId: z.string().min(1, 'Seleccione un supervisor'),
+    auditorIds: z.array(z.string()).max(50).optional(),
+  })
+  .refine(
+    (d) => new Date(d.evaluationPeriodStart) < new Date(d.evaluationPeriodEnd),
+    {
+      message: 'La fecha de inicio debe ser anterior a la fecha de fin',
+      path: ['evaluationPeriodStart'],
+    },
+  );
 
 type ProjectInput = z.infer<typeof projectSchema>;
 
 // ─── Status Badge ─────────────────────────────────────────────────────────────
 
 export function StatusBadge({ status }: { status: ProjectStatus }) {
+  const { bg, color } = STATUS_COLORS[status];
   return (
-    <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${STATUS_COLORS[status]}`}>
+    <span
+      className="inline-flex items-center rounded-full px-2.5 py-0.5 text-[12px] font-medium"
+      style={{ background: bg, color }}
+    >
       {STATUS_LABELS[status]}
     </span>
   );
@@ -73,6 +97,7 @@ export default function ProjectsPage() {
   const [currentPage, setCurrentPage] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [stats, setStats] = useState<DashboardStats | null>(null);
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<ProjectStatus | ''>('');
@@ -81,7 +106,11 @@ export default function ProjectsPage() {
   const [editingProject, setEditingProject] = useState<AuditProject | null>(null);
   const [deletingProject, setDeletingProject] = useState<AuditProject | null>(null);
 
-  const PAGE_SIZE = 25;
+  useEffect(() => {
+    api.get<ApiResponse<DashboardStats>>('/stats/dashboard')
+      .then((r) => { if (r.data.success && r.data.data) setStats(r.data.data); })
+      .catch(() => {});
+  }, []);
 
   const fetchProjects = useCallback(async (cursor?: string) => {
     setLoading(true);
@@ -113,7 +142,7 @@ export default function ProjectsPage() {
   }, [fetchProjects]);
 
   const goNextPage = () => {
-    if (!nextCursor) return;
+    if (!nextCursor || loading) return; // lock contra doble-click
     const newCursors = [...cursors];
     if (!newCursors[currentPage + 1]) newCursors[currentPage + 1] = nextCursor;
     setCursors(newCursors);
@@ -122,7 +151,7 @@ export default function ProjectsPage() {
   };
 
   const goPrevPage = () => {
-    if (currentPage === 0) return;
+    if (currentPage === 0 || loading) return; // lock contra doble-click
     const prevPage = currentPage - 1;
     setCurrentPage(prevPage);
     fetchProjects(cursors[prevPage]);
@@ -145,158 +174,169 @@ export default function ProjectsPage() {
 
   const totalPages = Math.ceil(totalCount / PAGE_SIZE);
 
+  const statusChips = [
+    { label: 'Todos', value: '' },
+    ...ALL_STATUSES.map((s) => ({
+      label: STATUS_LABELS[s],
+      value: s,
+      count: stats?.projectsByStatus[s] ?? undefined,
+    })),
+  ];
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-foreground">Proyectos de Auditoría</h1>
-          <p className="text-sm text-muted-foreground">
-            Gestión de proyectos de auditoría ({totalCount} total)
-          </p>
-        </div>
-        {canManage && (
-          <Button
-            onClick={() => setShowCreateModal(true)}
-            className="bg-[#1B3A5C] text-white hover:bg-[#1B3A5C]/90"
-            size="lg"
-          >
-            <Plus className="size-4" />
-            Nuevo Proyecto
-          </Button>
-        )}
-      </div>
+      <PageHead
+        title="Proyectos de Auditoría"
+        sub={`${totalCount} proyectos en total`}
+        actions={
+          canManage ? (
+            <Button
+              onClick={() => setShowCreateModal(true)}
+              className="bg-[var(--ds-primary)] text-white hover:opacity-90"
+              size="sm"
+            >
+              <Plus className="size-4" />
+              Nuevo Proyecto
+            </Button>
+          ) : undefined
+        }
+      />
 
-      {/* Filtros */}
-      <Card>
-        <CardContent className="pt-6">
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-end">
-            <div className="flex-1">
-              <Label htmlFor="search">Buscar</Label>
-              <div className="relative mt-1">
-                <Search className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  id="search"
-                  placeholder="Buscar por nombre de proyecto..."
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  className="pl-9"
-                />
-              </div>
-            </div>
-            <div className="w-full lg:w-52">
-              <Label htmlFor="status-filter">Estado</Label>
-              <select
-                id="status-filter"
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value as ProjectStatus | '')}
-                className="mt-1 flex h-9 w-full rounded-md border border-input bg-white px-3 py-1 text-sm shadow-xs dark:bg-gray-800 dark:border-gray-600 dark:text-gray-100"
-              >
-                <option value="">Todos los estados</option>
-                {ALL_STATUSES.map((s) => (
-                  <option key={s} value={s}>{STATUS_LABELS[s]}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
+      {/* KPI cards */}
+      {stats && (
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          <KpiCard label="Total proyectos" value={stats.projectsTotal} />
+          <KpiCard
+            label="En planificación"
+            value={stats.projectsByStatus['PLANIFICACION'] ?? 0}
+            valueColor="var(--color-status-slate)"
+          />
+          <KpiCard
+            label="En progreso"
+            value={stats.projectsByStatus['EN_PROGRESO'] ?? 0}
+            valueColor="var(--color-status-blue)"
+          />
+          <KpiCard
+            label="Cerrados"
+            value={(stats.projectsByStatus['CERRADO'] ?? 0) + (stats.projectsByStatus['APROBADO'] ?? 0)}
+            valueColor="var(--color-status-green)"
+          />
+        </div>
+      )}
+
+      {/* Filter bar */}
+      <FilterBar
+        search={search}
+        onSearch={setSearch}
+        placeholder="Buscar por nombre de proyecto…"
+        chips={statusChips}
+        activeChip={statusFilter}
+        onChip={(v) => setStatusFilter(v as ProjectStatus | '')}
+      />
 
       {error && <ErrorMessage message={error} />}
 
-      {/* Tabla */}
-      <Card>
-        <CardContent className="p-0">
-          {loading ? (
-            <div className="flex items-center justify-center py-12">
-              <LoadingSpinner size="lg" />
-            </div>
-          ) : projects.length === 0 ? (
-            <div className="py-12 text-center text-muted-foreground">
-              No se encontraron proyectos
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b bg-muted/50">
-                    <th className="px-4 py-3 text-left font-medium text-muted-foreground">Proyecto</th>
-                    <th className="px-4 py-3 text-left font-medium text-muted-foreground">Empresa</th>
-                    <th className="px-4 py-3 text-left font-medium text-muted-foreground">Período</th>
-                    <th className="px-4 py-3 text-left font-medium text-muted-foreground">Estado</th>
-                    <th className="px-4 py-3 text-right font-medium text-muted-foreground">Acciones</th>
+      {/* Table */}
+      <div
+        className="rounded-[var(--ds-radius-card,14px)] border bg-card overflow-hidden"
+        style={{ borderColor: 'var(--ds-border)', boxShadow: 'var(--ds-shadow-sm)' }}
+      >
+        {loading ? (
+          <div className="flex items-center justify-center py-12">
+            <LoadingSpinner size="lg" />
+          </div>
+        ) : projects.length === 0 ? (
+          <div className="py-12 text-center text-[13px] text-[var(--ds-fg-muted)]">
+            No se encontraron proyectos
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-[13px]">
+              <thead>
+                <tr
+                  className="border-b text-left text-[11px] uppercase tracking-[0.04em] text-[var(--ds-fg-subtle)]"
+                  style={{ borderColor: 'var(--ds-border)', background: 'var(--ds-bg-sunken)' }}
+                >
+                  <th className="px-4 py-3 font-medium">Proyecto</th>
+                  <th className="px-4 py-3 font-medium">Empresa</th>
+                  <th className="px-4 py-3 font-medium">Período</th>
+                  <th className="px-4 py-3 font-medium">Estado</th>
+                  <th className="px-4 py-3 text-right font-medium">Acciones</th>
+                </tr>
+              </thead>
+              <tbody>
+                {projects.map((p) => (
+                  <tr
+                    key={p.id}
+                    className="border-b last:border-0 transition-colors hover:bg-[var(--ds-hover)]"
+                    style={{ borderColor: 'var(--ds-border)' }}
+                  >
+                    <td className="px-4 py-3 font-medium text-[var(--ds-fg)]">{p.name}</td>
+                    <td className="px-4 py-3 text-[var(--ds-fg-muted)]">{p.client?.businessName ?? '—'}</td>
+                    <td className="px-4 py-3 text-[var(--ds-fg-muted)]">
+                      {new Date(p.evaluationPeriodStart).toLocaleDateString('es-BO', { year: 'numeric', month: 'short' })}
+                      {' — '}
+                      {new Date(p.evaluationPeriodEnd).toLocaleDateString('es-BO', { year: 'numeric', month: 'short' })}
+                    </td>
+                    <td className="px-4 py-3">
+                      <StatusBadge status={p.status} />
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="flex items-center justify-end gap-1">
+                        <button
+                          title="Ver detalle"
+                          onClick={() => navigate(`/projects/${p.id}`)}
+                          className="rounded-md p-1.5 text-[var(--ds-fg-muted)] hover:bg-[var(--ds-hover)] hover:text-[var(--ds-fg)] transition-colors"
+                        >
+                          <Eye className="size-4" />
+                        </button>
+                        {canManage && (
+                          <>
+                            <button
+                              title="Editar"
+                              onClick={() => setEditingProject(p)}
+                              className="rounded-md p-1.5 text-[var(--ds-fg-muted)] hover:bg-[var(--ds-hover)] hover:text-[var(--ds-fg)] transition-colors"
+                            >
+                              <Pencil className="size-4" />
+                            </button>
+                            <button
+                              title="Eliminar"
+                              onClick={() => setDeletingProject(p)}
+                              className="rounded-md p-1.5 hover:bg-[var(--ds-hover)] transition-colors"
+                              style={{ color: 'var(--color-status-red)' }}
+                            >
+                              <Trash2 className="size-4" />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </td>
                   </tr>
-                </thead>
-                <tbody>
-                  {projects.map((p) => (
-                    <tr key={p.id} className="border-b last:border-b-0 hover:bg-muted/30 transition-colors">
-                      <td className="px-4 py-3 font-medium text-foreground">{p.name}</td>
-                      <td className="px-4 py-3 text-muted-foreground">
-                        {p.client?.businessName ?? '—'}
-                      </td>
-                      <td className="px-4 py-3 text-muted-foreground">
-                        {new Date(p.evaluationPeriodStart).toLocaleDateString('es-BO', { year: 'numeric', month: 'short' })}
-                        {' — '}
-                        {new Date(p.evaluationPeriodEnd).toLocaleDateString('es-BO', { year: 'numeric', month: 'short' })}
-                      </td>
-                      <td className="px-4 py-3">
-                        <StatusBadge status={p.status} />
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="flex items-center justify-end gap-1">
-                          <Button
-                            variant="ghost"
-                            size="icon-sm"
-                            title="Ver detalle"
-                            onClick={() => navigate(`/projects/${p.id}`)}
-                          >
-                            <Eye className="size-4" />
-                          </Button>
-                          {canManage && (
-                            <>
-                              <Button
-                                variant="ghost"
-                                size="icon-sm"
-                                title="Editar"
-                                onClick={() => setEditingProject(p)}
-                              >
-                                <Pencil className="size-4" />
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="icon-sm"
-                                title="Eliminar"
-                                onClick={() => setDeletingProject(p)}
-                              >
-                                <Trash2 className="size-4 text-red-500" />
-                              </Button>
-                            </>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
 
-          {totalCount > 0 && (
-            <div className="flex items-center justify-between border-t px-4 py-3">
-              <span className="text-sm text-muted-foreground">
-                Página {currentPage + 1} de {totalPages || 1}
-              </span>
-              <div className="flex gap-2">
-                <Button variant="outline" size="sm" onClick={goPrevPage} disabled={currentPage === 0}>
-                  Anterior
-                </Button>
-                <Button variant="outline" size="sm" onClick={goNextPage} disabled={!nextCursor}>
-                  Siguiente
-                </Button>
-              </div>
+        {totalCount > 0 && (
+          <div
+            className="flex items-center justify-between border-t px-4 py-3"
+            style={{ borderColor: 'var(--ds-border)' }}
+          >
+            <span className="text-[12px] text-[var(--ds-fg-muted)]">
+              Página {currentPage + 1} de {totalPages || 1}
+            </span>
+            <div className="flex gap-2">
+              <Button variant="outline" size="sm" onClick={goPrevPage} disabled={currentPage === 0 || loading}>
+                Anterior
+              </Button>
+              <Button variant="outline" size="sm" onClick={goNextPage} disabled={!nextCursor || loading}>
+                Siguiente
+              </Button>
             </div>
-          )}
-        </CardContent>
-      </Card>
+          </div>
+        )}
+      </div>
 
       {/* Modales */}
       {showCreateModal && (
@@ -382,12 +422,8 @@ function ProjectFormModal({
           api.get<ApiResponse<PaginatedResult<Client>>>('/clients?limit=100'),
           api.get<ApiResponse<PaginatedResult<User>>>('/users?limit=100&isActive=true'),
         ]);
-        if (clientsRes.data.success && clientsRes.data.data) {
-          setClients(clientsRes.data.data.items);
-        }
-        if (usersRes.data.success && usersRes.data.data) {
-          setUsers(usersRes.data.data.items);
-        }
+        if (clientsRes.data.success && clientsRes.data.data) setClients(clientsRes.data.data.items);
+        if (usersRes.data.success && usersRes.data.data) setUsers(usersRes.data.data.items);
       } catch {
         setApiError('Error al cargar datos del formulario');
       } finally {
@@ -414,7 +450,6 @@ function ProjectFormModal({
       const payload = { ...data, auditorIds: selectedAuditors };
       if (isEdit) {
         await api.put(`/projects/${project.id}`, payload);
-        // Asignar equipo por separado
         await api.post(`/projects/${project.id}/team`, {
           managerId: data.managerId,
           supervisorId: data.supervisorId,
@@ -437,14 +472,23 @@ function ProjectFormModal({
     }
   };
 
+  const selectCls = 'mt-1 flex h-9 w-full rounded-lg border px-3 py-1 text-[13px] bg-card text-[var(--ds-fg)] outline-none focus:ring-2 focus:ring-[var(--ds-primary)]';
+
   return (
     <ModalBackdrop onClose={onClose}>
-      <div className="w-full max-w-2xl rounded-xl border bg-card p-6 shadow-lg max-h-[90vh] overflow-y-auto">
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-foreground">
+      <div
+        className="w-full max-w-2xl rounded-xl border bg-card p-6 shadow-xl max-h-[90vh] overflow-y-auto"
+        style={{ borderColor: 'var(--ds-border)' }}
+      >
+        <div className="mb-5 flex items-center justify-between">
+          <h2 className="text-[16px] font-semibold text-[var(--ds-fg)]">
             {isEdit ? 'Editar Proyecto' : 'Nuevo Proyecto de Auditoría'}
           </h2>
-          <button onClick={onClose} className="text-muted-foreground hover:text-foreground" aria-label="Cerrar">
+          <button
+            onClick={onClose}
+            className="rounded-md p-1 text-[var(--ds-fg-muted)] hover:text-[var(--ds-fg)] transition-colors"
+            aria-label="Cerrar"
+          >
             <X className="size-5" />
           </button>
         </div>
@@ -457,58 +501,50 @@ function ProjectFormModal({
           </div>
         ) : (
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-            {/* Empresa */}
             <div>
               <Label htmlFor="clientId">Empresa Cliente *</Label>
-              <select
-                id="clientId"
-                {...register('clientId')}
-                className="mt-1 flex h-9 w-full rounded-md border border-input bg-white px-3 py-1 text-sm shadow-xs dark:bg-gray-800 dark:border-gray-600 dark:text-gray-100"
-              >
+              <select id="clientId" {...register('clientId')} className={selectCls} style={{ borderColor: 'var(--ds-border)' }}>
                 <option value="">Seleccione una empresa...</option>
                 {clients.map((c) => (
                   <option key={c.id} value={c.id}>{c.businessName} — {c.nit}</option>
                 ))}
               </select>
-              {errors.clientId && <p className="mt-1 text-xs text-red-600">{errors.clientId.message}</p>}
+              {errors.clientId && <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">{errors.clientId.message}</p>}
             </div>
 
-            {/* Nombre */}
             <div>
               <Label htmlFor="name">Nombre del Proyecto *</Label>
               <Input id="name" {...register('name')} className="mt-1" />
-              {errors.name && <p className="mt-1 text-xs text-red-600">{errors.name.message}</p>}
+              {errors.name && <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">{errors.name.message}</p>}
             </div>
 
-            {/* Período */}
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <Label htmlFor="periodStart">Inicio del Período *</Label>
                 <Input id="periodStart" type="date" {...register('evaluationPeriodStart')} className="mt-1" />
-                {errors.evaluationPeriodStart && <p className="mt-1 text-xs text-red-600">{errors.evaluationPeriodStart.message}</p>}
+                {errors.evaluationPeriodStart && <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">{errors.evaluationPeriodStart.message}</p>}
               </div>
               <div>
                 <Label htmlFor="periodEnd">Fin del Período *</Label>
                 <Input id="periodEnd" type="date" {...register('evaluationPeriodEnd')} className="mt-1" />
-                {errors.evaluationPeriodEnd && <p className="mt-1 text-xs text-red-600">{errors.evaluationPeriodEnd.message}</p>}
+                {errors.evaluationPeriodEnd && <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">{errors.evaluationPeriodEnd.message}</p>}
               </div>
             </div>
 
-            {/* Alcance */}
             <div>
               <Label htmlFor="scope">Alcance</Label>
               <textarea
                 id="scope"
                 {...register('scope')}
                 rows={3}
-                className="mt-1 flex w-full rounded-md border border-input bg-white px-3 py-2 text-sm shadow-xs resize-none dark:bg-gray-800 dark:border-gray-600 dark:text-gray-100"
+                className="mt-1 flex w-full rounded-lg border px-3 py-2 text-[13px] bg-card text-[var(--ds-fg)] resize-none outline-none focus:ring-2 focus:ring-[var(--ds-primary)]"
+                style={{ borderColor: 'var(--ds-border)' }}
                 placeholder="Descripción del alcance del proyecto..."
               />
             </div>
 
-            {/* Equipo */}
-            <div className="border-t pt-4">
-              <div className="mb-3 flex items-center gap-2 text-sm font-medium text-foreground">
+            <div className="border-t pt-4" style={{ borderColor: 'var(--ds-border)' }}>
+              <div className="mb-3 flex items-center gap-2 text-[13px] font-medium text-[var(--ds-fg)]">
                 <Users className="size-4" />
                 Asignación de Equipo
               </div>
@@ -516,52 +552,49 @@ function ProjectFormModal({
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <Label htmlFor="managerId">Gerente *</Label>
-                  <select
-                    id="managerId"
-                    {...register('managerId')}
-                    className="mt-1 flex h-9 w-full rounded-md border border-input bg-white px-3 py-1 text-sm shadow-xs dark:bg-gray-800 dark:border-gray-600 dark:text-gray-100"
-                  >
+                  <select id="managerId" {...register('managerId')} className={selectCls} style={{ borderColor: 'var(--ds-border)' }}>
                     <option value="">Seleccione...</option>
                     {managers.map((u) => (
                       <option key={u.id} value={u.id}>{u.fullName}</option>
                     ))}
                   </select>
-                  {errors.managerId && <p className="mt-1 text-xs text-red-600">{errors.managerId.message}</p>}
+                  {errors.managerId && <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">{errors.managerId.message}</p>}
                 </div>
 
                 <div>
                   <Label htmlFor="supervisorId">Supervisor *</Label>
-                  <select
-                    id="supervisorId"
-                    {...register('supervisorId')}
-                    className="mt-1 flex h-9 w-full rounded-md border border-input bg-white px-3 py-1 text-sm shadow-xs dark:bg-gray-800 dark:border-gray-600 dark:text-gray-100"
-                  >
+                  <select id="supervisorId" {...register('supervisorId')} className={selectCls} style={{ borderColor: 'var(--ds-border)' }}>
                     <option value="">Seleccione...</option>
                     {supervisors.map((u) => (
                       <option key={u.id} value={u.id}>{u.fullName}</option>
                     ))}
                   </select>
-                  {errors.supervisorId && <p className="mt-1 text-xs text-red-600">{errors.supervisorId.message}</p>}
+                  {errors.supervisorId && <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">{errors.supervisorId.message}</p>}
                 </div>
               </div>
 
-              {/* Auditores */}
               <div className="mt-4">
                 <Label>Auditores</Label>
-                <div className="mt-2 max-h-40 overflow-y-auto rounded-md border border-input p-2 space-y-1">
+                <div
+                  className="mt-2 max-h-40 overflow-y-auto rounded-lg border p-2 space-y-1"
+                  style={{ borderColor: 'var(--ds-border)' }}
+                >
                   {auditorOptions.length === 0 ? (
-                    <p className="text-xs text-muted-foreground py-2 text-center">No hay auditores disponibles</p>
+                    <p className="text-[12px] text-[var(--ds-fg-muted)] py-2 text-center">No hay auditores disponibles</p>
                   ) : (
                     auditorOptions.map((u) => (
-                      <label key={u.id} className="flex items-center gap-2 cursor-pointer rounded px-2 py-1 hover:bg-muted/50">
+                      <label
+                        key={u.id}
+                        className="flex items-center gap-2 cursor-pointer rounded px-2 py-1 hover:bg-[var(--ds-hover)]"
+                      >
                         <input
                           type="checkbox"
                           checked={selectedAuditors.includes(u.id)}
                           onChange={() => toggleAuditor(u.id)}
                           className="size-4 rounded border-gray-300"
                         />
-                        <span className="text-sm text-foreground">{u.fullName}</span>
-                        <span className="text-xs text-muted-foreground">({u.role})</span>
+                        <span className="text-[13px] text-[var(--ds-fg)]">{u.fullName}</span>
+                        <span className="text-[11.5px] text-[var(--ds-fg-muted)]">({u.role})</span>
                       </label>
                     ))
                   )}
@@ -570,13 +603,11 @@ function ProjectFormModal({
             </div>
 
             <div className="flex justify-end gap-2 pt-2">
-              <Button type="button" variant="outline" onClick={onClose}>
-                Cancelar
-              </Button>
+              <Button type="button" variant="outline" onClick={onClose}>Cancelar</Button>
               <Button
                 type="submit"
                 disabled={submitting}
-                className="bg-[#1B3A5C] text-white hover:bg-[#1B3A5C]/90"
+                className="bg-[var(--ds-primary)] text-white hover:opacity-90"
               >
                 {submitting && <Loader2 className="size-4 animate-spin" />}
                 {isEdit ? 'Guardar Cambios' : 'Crear Proyecto'}
@@ -601,7 +632,7 @@ function ConfirmModal({
   title: string;
   message: string;
   confirmLabel: string;
-  onConfirm: () => void;
+  onConfirm: () => void | Promise<void>;
   onCancel: () => void;
 }) {
   const [loading, setLoading] = useState(false);
@@ -614,9 +645,12 @@ function ConfirmModal({
 
   return (
     <ModalBackdrop onClose={onCancel}>
-      <div className="w-full max-w-md rounded-xl border bg-card p-6 shadow-lg">
-        <h2 className="text-lg font-semibold text-foreground">{title}</h2>
-        <p className="mt-2 text-sm text-muted-foreground">{message}</p>
+      <div
+        className="w-full max-w-md rounded-xl border bg-card p-6 shadow-xl"
+        style={{ borderColor: 'var(--ds-border)' }}
+      >
+        <h2 className="text-[16px] font-semibold text-[var(--ds-fg)]">{title}</h2>
+        <p className="mt-2 text-[13px] text-[var(--ds-fg-muted)]">{message}</p>
         <div className="mt-6 flex justify-end gap-2">
           <Button variant="outline" onClick={onCancel}>Cancelar</Button>
           <Button variant="destructive" onClick={handleConfirm} disabled={loading}>

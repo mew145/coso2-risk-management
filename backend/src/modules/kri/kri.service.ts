@@ -1,6 +1,10 @@
 import { prisma } from '../../config/prisma.js';
 import { AppError } from '../../shared/errors/appError.js';
+import { assertProjectAccess } from '../../shared/utils/access.js';
 import { kriRepository, computeKRIStatus } from './kri.repository.js';
+import { getIO } from '../../websocket/socket.js';
+import { WS_EVENTS } from '../../websocket/events.js';
+import { notificationService } from '../notifications/notification.service.js';
 import type {
   CreateKRIInput,
   UpdateKRIInput,
@@ -149,9 +153,12 @@ export class KRIService {
     return { ...result, items: filtered, totalCount: filtered.length };
   }
 
-  async findById(id: string) {
+  async findById(id: string, userId?: string, role?: string) {
     const kri = await kriRepository.findByIdDetailed(id);
     if (!kri) throw AppError.notFound('KRI no encontrado');
+    if (userId && role) {
+      await assertProjectAccess(kri.projectId, userId, role);
+    }
     return kri;
   }
 
@@ -187,7 +194,36 @@ export class KRIService {
       },
     });
 
+    if (status === KRIStatus.RED) {
+      void this._notifyKRIAlert(kriId, kri.projectId, kri.name, dto.value);
+    }
+
     return measurement;
+  }
+
+  private async _notifyKRIAlert(kriId: string, projectId: string, kriName: string, value: number) {
+    try {
+      const project = await prisma.auditProject.findUnique({
+        where: { id: projectId },
+        select: { managerId: true, supervisorId: true },
+      });
+      if (!project) return;
+
+      const title = 'Alerta KRI: Indicador en estado ROJO';
+      const message = `El KRI "${kriName}" registró valor ${value} (estado: ROJO)`;
+      const metadata = { kriId, value };
+      const io = getIO();
+      const wsPayload = { kriId, kriName, value, status: 'RED' };
+
+      const usersToNotify = [...new Set([project.managerId, project.supervisorId])];
+      for (const uid of usersToNotify) {
+        const notif = await notificationService.createForUser(uid, 'KRI_ALERT', title, message, metadata);
+        io.to(`user:${uid}`).emit(WS_EVENTS.NOTIFICATION_NEW, notif);
+        io.to(`user:${uid}`).emit(WS_EVENTS.KRI_ALERT, wsPayload);
+      }
+    } catch {
+      // Non-critical path
+    }
   }
 
   async getHistory(kriId: string, query: HistoryQueryInput) {

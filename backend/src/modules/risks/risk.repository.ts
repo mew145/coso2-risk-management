@@ -13,6 +13,7 @@ export const riskSelect = {
   category: true,
   responsibleUserId: true,
   status: true,
+  version: true,
   createdAt: true,
   updatedAt: true,
 } as const;
@@ -121,7 +122,12 @@ export class RiskRepository {
       status: string;
     }>,
   ) {
-    return prisma.risk.update({ where: { id }, data, select: riskSelect });
+    // Increment version atómicamente con el update (optimistic locking)
+    return prisma.risk.update({
+      where: { id },
+      data: { ...data, version: { increment: 1 } },
+      select: riskSelect,
+    });
   }
 
   async softDelete(id: string) {

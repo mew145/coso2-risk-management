@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { authenticate } from '../../middleware/auth.middleware.js';
 import { requireRole } from '../../middleware/rbac.middleware.js';
 import { validate, validateQuery } from '../../middleware/validation.middleware.js';
+import { idempotency } from '../../middleware/idempotency.middleware.js';
 import { questionnaireController } from './questionnaire.controller.js';
 import { instanceController } from './instance.controller.js';
 import {
@@ -9,6 +10,7 @@ import {
   UpdateResponseDto,
   ChangeInstanceStatusDto,
   InstanceQueryDto,
+  UpdateInstanceDueDateDto,
 } from './instance.dto.js';
 
 export const questionnaireRouter: Router = Router();
@@ -30,6 +32,7 @@ questionnaireRouter.get(
 questionnaireRouter.post(
   '/instances',
   requireRole('ADMIN', 'GERENTE', 'SUPERVISOR'),
+  idempotency,
   validate(CreateInstanceDto),
   (req, res, next) => instanceController.create(req, res, next),
 );
@@ -59,4 +62,23 @@ questionnaireRouter.patch(
   requireRole('ADMIN', 'GERENTE', 'SUPERVISOR'),
   validate(ChangeInstanceStatusDto),
   (req, res, next) => instanceController.changeStatus(req, res, next),
+);
+
+questionnaireRouter.get(
+  '/instances/:id/transitions',
+  requireRole('ADMIN', 'GERENTE', 'SUPERVISOR', 'AUDITOR'),
+  (req, res, next) => instanceController.getTransitions(req, res, next),
+);
+
+questionnaireRouter.patch(
+  '/instances/:id/due-date',
+  requireRole('ADMIN', 'GERENTE', 'SUPERVISOR'),
+  validate(UpdateInstanceDueDateDto),
+  (req, res, next) => instanceController.updateDueDate(req, res, next),
+);
+
+questionnaireRouter.delete(
+  '/instances/:id',
+  requireRole('ADMIN', 'GERENTE'),
+  (req, res, next) => instanceController.remove(req, res, next),
 );

@@ -1,5 +1,6 @@
 import { Plus, Trash2 } from 'lucide-react';
 import { Button } from '@components/ui/button';
+import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@components/ui/select';
 
 type Linguistic = 'Deficiente' | 'Aceptable' | 'Satisfactorio';
 type HedgeType = 'very' | 'somewhat' | 'extremely' | 'more_or_less' | 'not';
@@ -43,12 +44,11 @@ interface RuleNodeEditorProps {
 }
 
 const LINGUISTIC_OPTIONS: Linguistic[] = ['Deficiente', 'Aceptable', 'Satisfactorio'];
-const HEDGE_OPTIONS: Array<HedgeType | ''> = ['', 'very', 'somewhat', 'extremely', 'more_or_less', 'not'];
+const NONE = '__none__';
+const HEDGE_OPTIONS: string[] = [NONE, 'very', 'somewhat', 'extremely', 'more_or_less', 'not'];
 const HEDGE_LABELS: Record<string, string> = {
-  '': 'ninguno', very: 'muy', somewhat: 'algo', extremely: 'extremadamente', more_or_less: 'más o menos', not: 'no',
+  [NONE]: '— sin modificador —', very: 'muy', somewhat: 'algo', extremely: 'extremadamente', more_or_less: 'más o menos', not: 'no',
 };
-
-const SELECT_CLS = 'rounded border border-input bg-background px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-ring';
 
 export function RuleNodeEditor({ node, factors, onChange, onRemove, depth = 0 }: RuleNodeEditorProps) {
   const indent = depth * 12;
@@ -56,29 +56,58 @@ export function RuleNodeEditor({ node, factors, onChange, onRemove, depth = 0 }:
   if (node.type === 'TERM') {
     return (
       <div className="flex items-center gap-2 flex-wrap" style={{ marginLeft: indent }}>
-        <select
-          className={SELECT_CLS}
-          value={node.factorId}
-          onChange={(e) => onChange({ ...node, factorId: e.target.value })}
-        >
-          <option value="">Factor…</option>
-          {factors.map((f) => <option key={f.id} value={f.id}>{f.name}{f.code ? ` (${f.code})` : ''}</option>)}
-        </select>
+        <div className="min-w-[200px]">
+          <Select
+            value={node.factorId}
+            onValueChange={(v) => onChange({ ...node, factorId: v })}
+          >
+            <SelectTrigger className="h-8 text-xs">
+              <SelectValue
+                placeholder="Factor…"
+                displayMap={(v) => {
+                  const f = factors.find((ff) => ff.id === v);
+                  if (!f) return '';
+                  return f.code ? `${f.code} · ${f.name}` : f.name;
+                }}
+              />
+            </SelectTrigger>
+            <SelectContent>
+              {factors.map((f) => (
+                <SelectItem key={f.id} value={f.id}>
+                  {f.code ? <span className="font-mono text-muted-foreground mr-2">{f.code}</span> : null}
+                  {f.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
         <span className="text-xs text-muted-foreground">es</span>
-        <select
-          className={SELECT_CLS}
-          value={node.hedge ?? ''}
-          onChange={(e) => onChange({ ...node, hedge: (e.target.value as HedgeType) || undefined })}
-        >
-          {HEDGE_OPTIONS.map((h) => <option key={h} value={h}>{HEDGE_LABELS[h]}</option>)}
-        </select>
-        <select
-          className={SELECT_CLS}
-          value={node.linguisticValue}
-          onChange={(e) => onChange({ ...node, linguisticValue: e.target.value as Linguistic })}
-        >
-          {LINGUISTIC_OPTIONS.map((lv) => <option key={lv} value={lv}>{lv}</option>)}
-        </select>
+        <div className="w-[150px]">
+          <Select
+            value={node.hedge ?? NONE}
+            onValueChange={(v) => onChange({ ...node, hedge: v === NONE ? undefined : (v as HedgeType) })}
+          >
+            <SelectTrigger className="h-8 text-xs">
+              <SelectValue placeholder="modificador" />
+            </SelectTrigger>
+            <SelectContent>
+              {HEDGE_OPTIONS.map((h) => <SelectItem key={h} value={h}>{HEDGE_LABELS[h]}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="w-[130px]">
+          <Select
+            value={node.linguisticValue}
+            onValueChange={(v) => onChange({ ...node, linguisticValue: v as Linguistic })}
+          >
+            <SelectTrigger className="h-8 text-xs">
+              <SelectValue placeholder="Nivel…" />
+            </SelectTrigger>
+            <SelectContent>
+              {LINGUISTIC_OPTIONS.map((lv) => <SelectItem key={lv} value={lv}>{lv}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
         {onRemove && (
           <Button size="icon" variant="ghost" className="size-6 text-red-500 hover:text-red-700" onClick={onRemove}>
             <Trash2 className="size-3" />

@@ -2,17 +2,26 @@ import { useCallback, useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Loader2, Plus, Search, Pencil, Trash2, X, Eye, LayoutGrid, FileSpreadsheet } from 'lucide-react';
+import { Loader2, Plus, Pencil, Trash2, X, Eye, FileSpreadsheet } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import {
+  Cell,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+} from 'recharts';
 import { api } from '@lib/api';
 import { downloadFile } from '@lib/download';
 import { useAuthStore } from '@stores/authStore';
 import { Button } from '@components/ui/button';
 import { Input } from '@components/ui/input';
 import { Label } from '@components/ui/label';
-import { Card, CardContent } from '@components/ui/card';
 import { LoadingSpinner } from '@components/shared/LoadingSpinner';
 import { ErrorMessage } from '@components/shared/ErrorMessage';
+import { PageHead } from '@components/ui/PageHead';
+import { FilterBar } from '@components/ui/FilterBar';
+import { KpiCard } from '@components/ui/KpiCard';
 import { RiskMatrix } from './RiskMatrix';
 import type {
   ApiResponse,
@@ -27,14 +36,22 @@ import type {
   QuestionnaireTemplateDetail,
 } from '../../types/index.js';
 
+const PAGE_SIZE = 25;
 const RISK_LEVELS: RiskLevel[] = ['BAJO', 'MEDIO', 'ALTO', 'CRITICO'];
 const RISK_STATUSES: RiskStatus[] = ['ABIERTO', 'EN_MITIGACION', 'CERRADO'];
 
-const LEVEL_COLORS: Record<RiskLevel, string> = {
-  BAJO: 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-200',
-  MEDIO: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/40 dark:text-yellow-200',
-  ALTO: 'bg-orange-100 text-orange-800 dark:bg-orange-900/40 dark:text-orange-200',
-  CRITICO: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-200',
+const LEVEL_COLORS_CSS: Record<RiskLevel, { bg: string; color: string }> = {
+  BAJO:    { bg: 'rgb(16 185 129 / 0.12)',  color: 'var(--color-risk-low)' },
+  MEDIO:   { bg: 'rgb(245 158 11 / 0.12)',  color: 'var(--color-risk-med)' },
+  ALTO:    { bg: 'rgb(249 115 22 / 0.12)',  color: 'var(--color-risk-high)' },
+  CRITICO: { bg: 'rgb(220 38 38 / 0.12)',   color: 'var(--color-risk-crit)' },
+};
+
+const DONUT_COLORS: Record<RiskLevel, string> = {
+  BAJO:    '#10b981',
+  MEDIO:   '#f59e0b',
+  ALTO:    '#f97316',
+  CRITICO: '#dc2626',
 };
 
 const STATUS_LABELS: Record<RiskStatus, string> = {
@@ -54,13 +71,21 @@ const riskSchema = z.object({
 });
 type RiskInput = z.infer<typeof riskSchema>;
 
+// ─── Exports ──────────────────────────────────────────────────────────────────
+
 export function RiskLevelBadge({ level }: { level: RiskLevel }) {
+  const { bg, color } = LEVEL_COLORS_CSS[level];
   return (
-    <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${LEVEL_COLORS[level]}`}>
+    <span
+      className="inline-flex items-center rounded-full px-2.5 py-0.5 text-[12px] font-medium"
+      style={{ background: bg, color }}
+    >
       {level}
     </span>
   );
 }
+
+// ─── Main ─────────────────────────────────────────────────────────────────────
 
 export default function RisksPage() {
   const { user } = useAuthStore();
@@ -74,6 +99,7 @@ export default function RisksPage() {
   const [currentPage, setCurrentPage] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
 
   const [search, setSearch] = useState('');
   const [projectFilter, setProjectFilter] = useState('');
@@ -82,24 +108,16 @@ export default function RisksPage() {
 
   const [projects, setProjects] = useState<AuditProject[]>([]);
   const [matrix, setMatrix] = useState<RiskMatrixData | null>(null);
+  const [levelCounts, setLevelCounts] = useState<Partial<Record<RiskLevel, number>>>({});
 
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [editingRisk, setEditingRisk] = useState<Risk | null>(null);
   const [deletingRisk, setDeletingRisk] = useState<Risk | null>(null);
-  const [exporting, setExporting] = useState(false);
 
-  const PAGE_SIZE = 25;
-
-  // Load project list once (for filter dropdown)
   useEffect(() => {
-    (async () => {
-      try {
-        const { data } = await api.get<ApiResponse<PaginatedResult<AuditProject>>>('/projects?limit=100');
-        if (data.success && data.data) setProjects(data.data.items);
-      } catch {
-        // ignore — filter just won't populate
-      }
-    })();
+    api.get<ApiResponse<PaginatedResult<AuditProject>>>('/projects?limit=100')
+      .then((r) => { if (r.data.success && r.data.data) setProjects(r.data.data.items); })
+      .catch(() => {});
   }, []);
 
   const fetchRisks = useCallback(async (cursor?: string) => {
@@ -133,26 +151,32 @@ export default function RisksPage() {
     fetchRisks();
   }, [fetchRisks]);
 
-  // Matrix — only loads when a project is selected
+  // Load level counts for KPI cards (runs when project filter changes)
   useEffect(() => {
-    if (!projectFilter) {
-      setMatrix(null);
-      return;
-    }
-    (async () => {
-      try {
-        const { data } = await api.get<ApiResponse<RiskMatrixData>>(
-          `/risks/matrix?projectId=${projectFilter}`,
-        );
-        if (data.success && data.data) setMatrix(data.data);
-      } catch {
-        setMatrix(null);
-      }
-    })();
+    const base = projectFilter ? `?projectId=${projectFilter}&limit=1` : '?limit=1';
+    Promise.all(
+      RISK_LEVELS.map((lvl) =>
+        api.get<ApiResponse<PaginatedResult<Risk>>>(`/risks${base}&riskLevel=${lvl}`)
+          .then((r) => ({ lvl, count: r.data.data?.totalCount ?? 0 }))
+          .catch(() => ({ lvl, count: 0 }))
+      )
+    ).then((results) => {
+      const counts: Partial<Record<RiskLevel, number>> = {};
+      for (const { lvl, count } of results) counts[lvl] = count;
+      setLevelCounts(counts);
+    });
+  }, [projectFilter, risks]);
+
+  // Risk matrix (when project is selected)
+  useEffect(() => {
+    if (!projectFilter) { setMatrix(null); return; }
+    api.get<ApiResponse<RiskMatrixData>>(`/risks/matrix?projectId=${projectFilter}`)
+      .then((r) => { if (r.data.success && r.data.data) setMatrix(r.data.data); })
+      .catch(() => setMatrix(null));
   }, [projectFilter, risks]);
 
   const goNextPage = () => {
-    if (!nextCursor) return;
+    if (!nextCursor || loading) return; // lock contra doble-click
     const newCursors = [...cursors];
     if (!newCursors[currentPage + 1]) newCursors[currentPage + 1] = nextCursor;
     setCursors(newCursors);
@@ -161,7 +185,7 @@ export default function RisksPage() {
   };
 
   const goPrevPage = () => {
-    if (currentPage === 0) return;
+    if (currentPage === 0 || loading) return; // lock contra doble-click
     const prev = currentPage - 1;
     setCurrentPage(prev);
     fetchRisks(cursors[prev]);
@@ -174,10 +198,7 @@ export default function RisksPage() {
       setDeletingRisk(null);
       fetchRisks(cursors[currentPage]);
     } catch (err: unknown) {
-      const msg =
-        (err as { response?: { data?: { message?: string } } })?.response?.data?.message ??
-        'Error al eliminar el riesgo';
-      setError(msg);
+      setError((err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? 'Error al eliminar');
       setDeletingRisk(null);
     }
   };
@@ -185,12 +206,10 @@ export default function RisksPage() {
   const handleExport = async () => {
     if (!projectFilter) return;
     setExporting(true);
-    setError(null);
     try {
       await downloadFile(`/reports/projects/${projectFilter}/risks.xlsx`, `riesgos-${projectFilter}.xlsx`);
     } catch (err: unknown) {
-      const resp = (err as { response?: { data?: { message?: string } } })?.response?.data;
-      setError(resp?.message ?? 'Error al exportar los riesgos');
+      setError((err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? 'Error al exportar');
     } finally {
       setExporting(false);
     }
@@ -199,200 +218,257 @@ export default function RisksPage() {
   const totalPages = Math.ceil(totalCount / PAGE_SIZE);
   const selectedProject = projects.find((p) => p.id === projectFilter);
 
+  const levelChips = [
+    { label: 'Todos', value: '' },
+    ...RISK_LEVELS.map((l) => ({ label: l, value: l })),
+  ];
+
+  const donutData = RISK_LEVELS
+    .map((l) => ({ name: l, value: levelCounts[l] ?? 0, color: DONUT_COLORS[l] }))
+    .filter((d) => d.value > 0);
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-foreground">Riesgos</h1>
-          <p className="text-sm text-muted-foreground">
-            Registro y seguimiento de riesgos identificados ({totalCount} total)
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {projectFilter && (
-            <Button
-              onClick={handleExport}
-              disabled={exporting}
-              className="bg-[#E8A838] text-white hover:bg-[#E8A838]/90"
-              size="lg"
-              title={selectedProject ? `Exportar riesgos de ${selectedProject.name}` : 'Exportar'}
-            >
-              {exporting ? <Loader2 className="size-4 animate-spin" /> : <FileSpreadsheet className="size-4" />}
-              Exportar Matriz
-            </Button>
-          )}
-          {canManage && (
-            <Button
-              onClick={() => setShowCreateModal(true)}
-              className="bg-[#1B3A5C] text-white hover:bg-[#1B3A5C]/90"
-              size="lg"
-            >
-              <Plus className="size-4" />
-              Nuevo Riesgo
-            </Button>
-          )}
-        </div>
+      <PageHead
+        title="Riesgos"
+        sub={`${totalCount} riesgo${totalCount !== 1 ? 's' : ''} registrado${totalCount !== 1 ? 's' : ''}`}
+        actions={
+          <div className="flex gap-2">
+            {projectFilter && (
+              <Button
+                onClick={handleExport}
+                disabled={exporting}
+                size="sm"
+                className="bg-[var(--ds-accent)] text-[#0F2440] hover:opacity-90"
+                title={selectedProject ? `Exportar riesgos de ${selectedProject.name}` : 'Exportar'}
+              >
+                {exporting ? <Loader2 className="size-4 animate-spin" /> : <FileSpreadsheet className="size-4" />}
+                Exportar
+              </Button>
+            )}
+            {canManage && (
+              <Button
+                onClick={() => setShowCreateModal(true)}
+                size="sm"
+                className="bg-[var(--ds-primary)] text-white hover:opacity-90"
+              >
+                <Plus className="size-4" />
+                Nuevo Riesgo
+              </Button>
+            )}
+          </div>
+        }
+      />
+
+      {/* KPI cards */}
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <KpiCard label="Total riesgos" value={totalCount} />
+        <KpiCard
+          label="Críticos"
+          value={levelCounts['CRITICO'] ?? 0}
+          valueColor={(levelCounts['CRITICO'] ?? 0) > 0 ? 'var(--color-risk-crit)' : undefined}
+        />
+        <KpiCard
+          label="Altos"
+          value={levelCounts['ALTO'] ?? 0}
+          valueColor={(levelCounts['ALTO'] ?? 0) > 0 ? 'var(--color-risk-high)' : undefined}
+        />
+        <KpiCard
+          label="Medios"
+          value={levelCounts['MEDIO'] ?? 0}
+          valueColor={(levelCounts['MEDIO'] ?? 0) > 0 ? 'var(--color-risk-med)' : undefined}
+        />
       </div>
 
-      {/* Filtros */}
-      <Card>
-        <CardContent className="pt-6">
-          <div className="grid gap-3 lg:grid-cols-4">
-            <div>
-              <Label htmlFor="search">Buscar</Label>
-              <div className="relative mt-1">
-                <Search className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  id="search"
-                  placeholder="Descripción o categoría..."
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  className="pl-9"
-                />
+      {/* FilterBar + project select */}
+      <div className="flex flex-wrap gap-3">
+        <div className="flex-1">
+          <FilterBar
+            search={search}
+            onSearch={setSearch}
+            placeholder="Buscar por descripción o categoría…"
+            chips={levelChips}
+            activeChip={levelFilter}
+            onChip={(v) => setLevelFilter(v as RiskLevel | '')}
+          />
+        </div>
+        <select
+          value={projectFilter}
+          onChange={(e) => setProjectFilter(e.target.value)}
+          className="h-[42px] self-start rounded-xl border px-3 text-[13px] text-[var(--ds-fg)] bg-card outline-none focus:ring-2 focus:ring-[var(--ds-primary)]"
+          style={{ borderColor: 'var(--ds-border)' }}
+        >
+          <option value="">Todos los proyectos</option>
+          {projects.map((p) => (
+            <option key={p.id} value={p.id}>{p.name}</option>
+          ))}
+        </select>
+      </div>
+
+      {/* Matrix + donut chart when project selected */}
+      {projectFilter && matrix && (
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+          <div
+            className="lg:col-span-7 rounded-[var(--ds-radius-card,14px)] border bg-card p-5"
+            style={{ borderColor: 'var(--ds-border)', boxShadow: 'var(--ds-shadow-sm)' }}
+          >
+            <p className="mb-3 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--ds-fg-subtle)]">
+              Matriz P × I — {matrix.projectName}
+            </p>
+            <RiskMatrix cells={matrix.cells} />
+          </div>
+
+          {donutData.length > 0 && (
+            <div
+              className="lg:col-span-5 rounded-[var(--ds-radius-card,14px)] border bg-card p-5"
+              style={{ borderColor: 'var(--ds-border)', boxShadow: 'var(--ds-shadow-sm)' }}
+            >
+              <p className="mb-3 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--ds-fg-subtle)]">
+                Distribución por nivel
+              </p>
+              <ResponsiveContainer width="100%" height={160}>
+                <PieChart>
+                  <Pie
+                    data={donutData}
+                    cx="50%"
+                    cy="50%"
+                    innerRadius={45}
+                    outerRadius={68}
+                    paddingAngle={2}
+                    dataKey="value"
+                  >
+                    {donutData.map((entry) => (
+                      <Cell key={entry.name} fill={entry.color} />
+                    ))}
+                  </Pie>
+                  <Tooltip
+                    formatter={(v, n) => [v, String(n)]}
+                    contentStyle={{
+                      background: 'var(--ds-bg-elev)',
+                      border: '1px solid var(--ds-border)',
+                      borderRadius: 8,
+                      fontSize: 12,
+                    }}
+                  />
+                </PieChart>
+              </ResponsiveContainer>
+              <div className="mt-2 grid grid-cols-2 gap-1.5">
+                {donutData.map((d) => (
+                  <div key={d.name} className="flex items-center gap-2 text-[12px]">
+                    <span className="inline-block size-2.5 shrink-0 rounded-full" style={{ background: d.color }} />
+                    <span className="text-[var(--ds-fg-muted)]">{d.name}</span>
+                    <span className="ml-auto font-semibold tabular-nums text-[var(--ds-fg)]">{d.value}</span>
+                  </div>
+                ))}
               </div>
             </div>
-            <div>
-              <Label htmlFor="project">Proyecto</Label>
-              <select
-                id="project"
-                value={projectFilter}
-                onChange={(e) => setProjectFilter(e.target.value)}
-                className="mt-1 flex h-9 w-full rounded-md border border-input bg-white px-3 py-1 text-sm shadow-xs dark:bg-gray-800 dark:border-gray-600 dark:text-gray-100"
-              >
-                <option value="">Todos los proyectos</option>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>{p.name}</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <Label htmlFor="level">Nivel</Label>
-              <select
-                id="level"
-                value={levelFilter}
-                onChange={(e) => setLevelFilter(e.target.value as RiskLevel | '')}
-                className="mt-1 flex h-9 w-full rounded-md border border-input bg-white px-3 py-1 text-sm shadow-xs dark:bg-gray-800 dark:border-gray-600 dark:text-gray-100"
-              >
-                <option value="">Todos los niveles</option>
-                {RISK_LEVELS.map((l) => <option key={l} value={l}>{l}</option>)}
-              </select>
-            </div>
-            <div>
-              <Label htmlFor="status">Estado</Label>
-              <select
-                id="status"
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value as RiskStatus | '')}
-                className="mt-1 flex h-9 w-full rounded-md border border-input bg-white px-3 py-1 text-sm shadow-xs dark:bg-gray-800 dark:border-gray-600 dark:text-gray-100"
-              >
-                <option value="">Todos los estados</option>
-                {RISK_STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABELS[s]}</option>)}
-              </select>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Matriz (solo cuando hay proyecto filtrado) */}
-      {projectFilter && matrix && (
-        <Card>
-          <CardContent className="pt-6">
-            <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-foreground">
-              <LayoutGrid className="size-4" />
-              Matriz de riesgos — {matrix.projectName}
-            </div>
-            <RiskMatrix cells={matrix.cells} />
-          </CardContent>
-        </Card>
+          )}
+        </div>
       )}
 
       {error && <ErrorMessage message={error} />}
 
-      {/* Tabla */}
-      <Card>
-        <CardContent className="p-0">
-          {loading ? (
-            <div className="flex items-center justify-center py-12">
-              <LoadingSpinner size="lg" />
-            </div>
-          ) : risks.length === 0 ? (
-            <div className="py-12 text-center text-muted-foreground">
-              No se encontraron riesgos
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b bg-muted/50">
-                    <th className="px-4 py-3 text-left font-medium text-muted-foreground">Descripción</th>
-                    <th className="px-4 py-3 text-left font-medium text-muted-foreground">Proyecto</th>
-                    <th className="px-4 py-3 text-left font-medium text-muted-foreground">Componente</th>
-                    <th className="px-4 py-3 text-center font-medium text-muted-foreground">P × I</th>
-                    <th className="px-4 py-3 text-left font-medium text-muted-foreground">Nivel</th>
-                    <th className="px-4 py-3 text-left font-medium text-muted-foreground">Estado</th>
-                    <th className="px-4 py-3 text-right font-medium text-muted-foreground">Acciones</th>
+      {/* Table */}
+      <div
+        className="rounded-[var(--ds-radius-card,14px)] border bg-card overflow-hidden"
+        style={{ borderColor: 'var(--ds-border)', boxShadow: 'var(--ds-shadow-sm)' }}
+      >
+        {loading ? (
+          <div className="flex items-center justify-center py-12">
+            <LoadingSpinner size="lg" />
+          </div>
+        ) : risks.length === 0 ? (
+          <div className="py-12 text-center text-[13px] text-[var(--ds-fg-muted)]">
+            No se encontraron riesgos
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-[13px]">
+              <thead>
+                <tr
+                  className="border-b text-left text-[11px] uppercase tracking-[0.04em] text-[var(--ds-fg-subtle)]"
+                  style={{ borderColor: 'var(--ds-border)', background: 'var(--ds-bg-sunken)' }}
+                >
+                  <th className="px-4 py-3 font-medium">Descripción</th>
+                  <th className="px-4 py-3 font-medium">Proyecto</th>
+                  <th className="px-4 py-3 font-medium">Componente</th>
+                  <th className="px-4 py-3 text-center font-medium">P × I</th>
+                  <th className="px-4 py-3 font-medium">Nivel</th>
+                  <th className="px-4 py-3 font-medium">Estado</th>
+                  <th className="px-4 py-3 text-right font-medium">Acciones</th>
+                </tr>
+              </thead>
+              <tbody>
+                {risks.map((r) => (
+                  <tr
+                    key={r.id}
+                    className="border-b last:border-0 transition-colors hover:bg-[var(--ds-hover)]"
+                    style={{ borderColor: 'var(--ds-border)' }}
+                  >
+                    <td className="px-4 py-3 max-w-sm font-medium text-[var(--ds-fg)]" title={r.description}>
+                      <span className="line-clamp-2">{r.description}</span>
+                    </td>
+                    <td className="px-4 py-3 text-[var(--ds-fg-muted)]">{r.project?.name ?? '—'}</td>
+                    <td className="px-4 py-3 text-[var(--ds-fg-muted)]">{r.component?.name ?? '—'}</td>
+                    <td className="px-4 py-3 text-center font-mono text-[var(--ds-fg-muted)]">
+                      {r.probability} × {r.impact}
+                    </td>
+                    <td className="px-4 py-3"><RiskLevelBadge level={r.riskLevel} /></td>
+                    <td className="px-4 py-3 text-[var(--ds-fg-muted)]">{STATUS_LABELS[r.status] ?? r.status}</td>
+                    <td className="px-4 py-3">
+                      <div className="flex items-center justify-end gap-1">
+                        <button
+                          title="Ver detalle"
+                          onClick={() => navigate(`/risks/${r.id}`)}
+                          className="rounded-md p-1.5 text-[var(--ds-fg-muted)] hover:bg-[var(--ds-hover)] hover:text-[var(--ds-fg)] transition-colors"
+                        >
+                          <Eye className="size-4" />
+                        </button>
+                        {canManage && (
+                          <>
+                            <button
+                              title="Editar"
+                              onClick={() => setEditingRisk(r)}
+                              className="rounded-md p-1.5 text-[var(--ds-fg-muted)] hover:bg-[var(--ds-hover)] hover:text-[var(--ds-fg)] transition-colors"
+                            >
+                              <Pencil className="size-4" />
+                            </button>
+                            <button
+                              title="Eliminar"
+                              onClick={() => setDeletingRisk(r)}
+                              className="rounded-md p-1.5 hover:bg-[var(--ds-hover)] transition-colors"
+                              style={{ color: 'var(--color-status-red)' }}
+                            >
+                              <Trash2 className="size-4" />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </td>
                   </tr>
-                </thead>
-                <tbody>
-                  {risks.map((r) => (
-                    <tr key={r.id} className="border-b last:border-b-0 hover:bg-muted/30 transition-colors">
-                      <td className="px-4 py-3 font-medium text-foreground max-w-md truncate" title={r.description}>
-                        {r.description}
-                      </td>
-                      <td className="px-4 py-3 text-muted-foreground">{r.project?.name ?? '—'}</td>
-                      <td className="px-4 py-3 text-muted-foreground">{r.component?.name ?? '—'}</td>
-                      <td className="px-4 py-3 text-center text-muted-foreground">
-                        {r.probability} × {r.impact}
-                      </td>
-                      <td className="px-4 py-3"><RiskLevelBadge level={r.riskLevel} /></td>
-                      <td className="px-4 py-3 text-muted-foreground">{STATUS_LABELS[r.status] ?? r.status}</td>
-                      <td className="px-4 py-3">
-                        <div className="flex items-center justify-end gap-1">
-                          <Button
-                            variant="ghost"
-                            size="icon-sm"
-                            title="Ver detalle"
-                            onClick={() => navigate(`/risks/${r.id}`)}
-                          >
-                            <Eye className="size-4" />
-                          </Button>
-                          {canManage && (
-                            <>
-                              <Button variant="ghost" size="icon-sm" title="Editar" onClick={() => setEditingRisk(r)}>
-                                <Pencil className="size-4" />
-                              </Button>
-                              <Button variant="ghost" size="icon-sm" title="Eliminar" onClick={() => setDeletingRisk(r)}>
-                                <Trash2 className="size-4 text-red-500" />
-                              </Button>
-                            </>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
 
-          {totalCount > 0 && (
-            <div className="flex items-center justify-between border-t px-4 py-3">
-              <span className="text-sm text-muted-foreground">
-                Página {currentPage + 1} de {totalPages || 1}
-              </span>
-              <div className="flex gap-2">
-                <Button variant="outline" size="sm" onClick={goPrevPage} disabled={currentPage === 0}>
-                  Anterior
-                </Button>
-                <Button variant="outline" size="sm" onClick={goNextPage} disabled={!nextCursor}>
-                  Siguiente
-                </Button>
-              </div>
+        {totalCount > 0 && (
+          <div
+            className="flex items-center justify-between border-t px-4 py-3"
+            style={{ borderColor: 'var(--ds-border)' }}
+          >
+            <span className="text-[12px] text-[var(--ds-fg-muted)]">
+              Página {currentPage + 1} de {totalPages || 1}
+            </span>
+            <div className="flex gap-2">
+              <Button variant="outline" size="sm" onClick={goPrevPage} disabled={currentPage === 0 || loading}>Anterior</Button>
+              <Button variant="outline" size="sm" onClick={goNextPage} disabled={!nextCursor || loading}>Siguiente</Button>
             </div>
-          )}
-        </CardContent>
-      </Card>
+          </div>
+        )}
+      </div>
 
+      {/* Modales */}
       {showCreateModal && (
         <RiskFormModal
           projects={projects}
@@ -419,7 +495,7 @@ export default function RisksPage() {
       {deletingRisk && (
         <ConfirmModal
           title="Eliminar riesgo"
-          message={`¿Está seguro de eliminar este riesgo? Esta acción no se puede deshacer.`}
+          message="¿Está seguro de eliminar este riesgo? Esta acción no se puede deshacer."
           confirmLabel="Eliminar"
           onConfirm={handleDelete}
           onCancel={() => setDeletingRisk(null)}
@@ -428,6 +504,8 @@ export default function RisksPage() {
     </div>
   );
 }
+
+// ─── Risk Form Modal ──────────────────────────────────────────────────────────
 
 function RiskFormModal({
   risk,
@@ -446,13 +524,7 @@ function RiskFormModal({
   const [components, setComponents] = useState<{ id: string; name: string }[]>([]);
   const [loadingComponents, setLoadingComponents] = useState(false);
 
-  const {
-    register,
-    handleSubmit,
-    watch,
-    setValue,
-    formState: { errors },
-  } = useForm<RiskInput>({
+  const { register, handleSubmit, watch, setValue, formState: { errors } } = useForm<RiskInput>({
     resolver: zodResolver(riskSchema),
     defaultValues: risk
       ? {
@@ -467,27 +539,21 @@ function RiskFormModal({
       : { probability: '3', impact: '3', status: 'ABIERTO' },
   });
 
-  const projectId = watch('projectId');
   const probability = Number(watch('probability') ?? 3);
   const impact = Number(watch('impact') ?? 3);
+  const projectId = watch('projectId');
 
-  // Load components (from any active template — the Component model is shared)
   useEffect(() => {
     (async () => {
       setLoadingComponents(true);
       try {
-        const { data } = await api.get<ApiResponse<PaginatedResult<QuestionnaireTemplateSummary>>>(
-          '/questionnaires?limit=10',
-        );
+        const { data } = await api.get<ApiResponse<PaginatedResult<QuestionnaireTemplateSummary>>>('/questionnaires?limit=10');
         if (data.success && data.data && data.data.items.length > 0) {
           const firstCode = data.data.items[0]?.formCode;
           if (!firstCode) return;
-          const { data: detail } = await api.get<ApiResponse<QuestionnaireTemplateDetail>>(
-            `/questionnaires/${firstCode}`,
-          );
+          const { data: detail } = await api.get<ApiResponse<QuestionnaireTemplateDetail>>(`/questionnaires/${firstCode}`);
           if (detail.success && detail.data) {
-            const comps: ComponentNode[] = detail.data.components;
-            setComponents(comps.map((c) => ({ id: c.id, name: c.name })));
+            setComponents((detail.data.components as ComponentNode[]).map((c) => ({ id: c.id, name: c.name })));
           }
         }
       } catch {
@@ -498,7 +564,6 @@ function RiskFormModal({
     })();
   }, []);
 
-  // Preselect project when only one
   useEffect(() => {
     if (!risk && !projectId && projects.length === 1 && projects[0]) {
       setValue('projectId', projects[0].id);
@@ -534,25 +599,23 @@ function RiskFormModal({
       onSuccess();
     } catch (err: unknown) {
       const resp = (err as { response?: { data?: { message?: string; errors?: { field?: string; message: string }[] } } })?.response?.data;
-      const fieldErrors = resp?.errors;
-      if (fieldErrors && fieldErrors.length > 0) {
-        setApiError(fieldErrors.map((e) => e.field ? `${e.field}: ${e.message}` : e.message).join(', '));
-      } else {
-        setApiError(resp?.message ?? 'Error al guardar el riesgo');
-      }
+      setApiError(resp?.errors?.map((e) => e.field ? `${e.field}: ${e.message}` : e.message).join(', ') ?? resp?.message ?? 'Error al guardar');
     } finally {
       setSubmitting(false);
     }
   };
 
+  const selectCls = 'mt-1 flex h-9 w-full rounded-lg border px-3 py-1 text-[13px] bg-card text-[var(--ds-fg)] outline-none focus:ring-2 focus:ring-[var(--ds-primary)] disabled:opacity-60';
+
   return (
     <ModalBackdrop onClose={onClose}>
-      <div className="w-full max-w-2xl rounded-xl border bg-card p-6 shadow-lg max-h-[90vh] overflow-y-auto">
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-foreground">
-            {isEdit ? 'Editar Riesgo' : 'Nuevo Riesgo'}
-          </h2>
-          <button onClick={onClose} className="text-muted-foreground hover:text-foreground" aria-label="Cerrar">
+      <div
+        className="w-full max-w-2xl rounded-xl border bg-card p-6 shadow-xl max-h-[90vh] overflow-y-auto"
+        style={{ borderColor: 'var(--ds-border)' }}
+      >
+        <div className="mb-5 flex items-center justify-between">
+          <h2 className="text-[16px] font-semibold text-[var(--ds-fg)]">{isEdit ? 'Editar Riesgo' : 'Nuevo Riesgo'}</h2>
+          <button onClick={onClose} className="rounded-md p-1 text-[var(--ds-fg-muted)] hover:text-[var(--ds-fg)]" aria-label="Cerrar">
             <X className="size-5" />
           </button>
         </div>
@@ -563,29 +626,19 @@ function RiskFormModal({
           <div className="grid grid-cols-2 gap-4">
             <div>
               <Label htmlFor="projectId">Proyecto *</Label>
-              <select
-                id="projectId"
-                {...register('projectId')}
-                disabled={isEdit}
-                className="mt-1 flex h-9 w-full rounded-md border border-input bg-white px-3 py-1 text-sm shadow-xs disabled:opacity-60 dark:bg-gray-800 dark:border-gray-600 dark:text-gray-100"
-              >
+              <select id="projectId" {...register('projectId')} disabled={isEdit} className={selectCls} style={{ borderColor: 'var(--ds-border)' }}>
                 <option value="">Seleccione...</option>
                 {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
-              {errors.projectId && <p className="mt-1 text-xs text-red-600">{errors.projectId.message}</p>}
+              {errors.projectId && <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">{errors.projectId.message}</p>}
             </div>
-
             <div>
               <Label htmlFor="componentId">Componente COSO *</Label>
-              <select
-                id="componentId"
-                {...register('componentId')}
-                className="mt-1 flex h-9 w-full rounded-md border border-input bg-white px-3 py-1 text-sm shadow-xs dark:bg-gray-800 dark:border-gray-600 dark:text-gray-100"
-              >
+              <select id="componentId" {...register('componentId')} className={selectCls} style={{ borderColor: 'var(--ds-border)' }}>
                 <option value="">{loadingComponents ? 'Cargando...' : 'Seleccione...'}</option>
                 {components.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
-              {errors.componentId && <p className="mt-1 text-xs text-red-600">{errors.componentId.message}</p>}
+              {errors.componentId && <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">{errors.componentId.message}</p>}
             </div>
           </div>
 
@@ -595,30 +648,31 @@ function RiskFormModal({
               id="description"
               {...register('description')}
               rows={3}
-              className="mt-1 flex w-full rounded-md border border-input bg-white px-3 py-2 text-sm shadow-xs resize-none dark:bg-gray-800 dark:border-gray-600 dark:text-gray-100"
+              className="mt-1 flex w-full rounded-lg border px-3 py-2 text-[13px] bg-card text-[var(--ds-fg)] resize-none outline-none focus:ring-2 focus:ring-[var(--ds-primary)]"
+              style={{ borderColor: 'var(--ds-border)' }}
               placeholder="Describa el riesgo identificado..."
             />
-            {errors.description && <p className="mt-1 text-xs text-red-600">{errors.description.message}</p>}
+            {errors.description && <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">{errors.description.message}</p>}
           </div>
 
           <div className="grid grid-cols-3 gap-4">
             <div>
               <Label htmlFor="probability">Probabilidad (1-5) *</Label>
-              <select id="probability" {...register('probability')} className="mt-1 flex h-9 w-full rounded-md border border-input bg-white px-3 py-1 text-sm shadow-xs dark:bg-gray-800 dark:border-gray-600 dark:text-gray-100">
-                {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}</option>)}
+              <select id="probability" {...register('probability')} className={selectCls} style={{ borderColor: 'var(--ds-border)' }}>
+                {[1,2,3,4,5].map((n) => <option key={n} value={n}>{n}</option>)}
               </select>
             </div>
             <div>
               <Label htmlFor="impact">Impacto (1-5) *</Label>
-              <select id="impact" {...register('impact')} className="mt-1 flex h-9 w-full rounded-md border border-input bg-white px-3 py-1 text-sm shadow-xs dark:bg-gray-800 dark:border-gray-600 dark:text-gray-100">
-                {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}</option>)}
+              <select id="impact" {...register('impact')} className={selectCls} style={{ borderColor: 'var(--ds-border)' }}>
+                {[1,2,3,4,5].map((n) => <option key={n} value={n}>{n}</option>)}
               </select>
             </div>
             <div>
               <Label>Nivel calculado</Label>
-              <div className="mt-1 flex h-9 items-center rounded-md border border-input px-3 bg-muted/30">
+              <div className="mt-1 flex h-9 items-center rounded-lg border px-3" style={{ borderColor: 'var(--ds-border)' }}>
                 <RiskLevelBadge level={previewLevel as RiskLevel} />
-                <span className="ml-2 text-xs text-muted-foreground">({probability * impact})</span>
+                <span className="ml-2 text-[11.5px] text-[var(--ds-fg-muted)]">({probability * impact})</span>
               </div>
             </div>
           </div>
@@ -630,7 +684,7 @@ function RiskFormModal({
             </div>
             <div>
               <Label htmlFor="status">Estado</Label>
-              <select id="status" {...register('status')} className="mt-1 flex h-9 w-full rounded-md border border-input bg-white px-3 py-1 text-sm shadow-xs dark:bg-gray-800 dark:border-gray-600 dark:text-gray-100">
+              <select id="status" {...register('status')} className={selectCls} style={{ borderColor: 'var(--ds-border)' }}>
                 {RISK_STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABELS[s]}</option>)}
               </select>
             </div>
@@ -638,7 +692,7 @@ function RiskFormModal({
 
           <div className="flex justify-end gap-2 pt-2">
             <Button type="button" variant="outline" onClick={onClose}>Cancelar</Button>
-            <Button type="submit" disabled={submitting} className="bg-[#1B3A5C] text-white hover:bg-[#1B3A5C]/90">
+            <Button type="submit" disabled={submitting} className="bg-[var(--ds-primary)] text-white hover:opacity-90">
               {submitting && <Loader2 className="size-4 animate-spin" />}
               {isEdit ? 'Guardar Cambios' : 'Crear Riesgo'}
             </Button>
@@ -649,33 +703,23 @@ function RiskFormModal({
   );
 }
 
+// ─── Confirm + Backdrop ───────────────────────────────────────────────────────
+
 function ConfirmModal({
-  title,
-  message,
-  confirmLabel,
-  onConfirm,
-  onCancel,
+  title, message, confirmLabel, onConfirm, onCancel,
 }: {
-  title: string;
-  message: string;
-  confirmLabel: string;
-  onConfirm: () => void;
-  onCancel: () => void;
+  title: string; message: string; confirmLabel: string;
+  onConfirm: () => void; onCancel: () => void;
 }) {
   const [loading, setLoading] = useState(false);
-  const handleConfirm = async () => {
-    setLoading(true);
-    await onConfirm();
-    setLoading(false);
-  };
   return (
     <ModalBackdrop onClose={onCancel}>
-      <div className="w-full max-w-md rounded-xl border bg-card p-6 shadow-lg">
-        <h2 className="text-lg font-semibold text-foreground">{title}</h2>
-        <p className="mt-2 text-sm text-muted-foreground">{message}</p>
+      <div className="w-full max-w-md rounded-xl border bg-card p-6 shadow-xl" style={{ borderColor: 'var(--ds-border)' }}>
+        <h2 className="text-[16px] font-semibold text-[var(--ds-fg)]">{title}</h2>
+        <p className="mt-2 text-[13px] text-[var(--ds-fg-muted)]">{message}</p>
         <div className="mt-6 flex justify-end gap-2">
           <Button variant="outline" onClick={onCancel}>Cancelar</Button>
-          <Button variant="destructive" onClick={handleConfirm} disabled={loading}>
+          <Button variant="destructive" onClick={async () => { setLoading(true); await onConfirm(); setLoading(false); }} disabled={loading}>
             {loading && <Loader2 className="size-4 animate-spin" />}
             {confirmLabel}
           </Button>
@@ -690,8 +734,7 @@ function ModalBackdrop({ children, onClose }: { children: React.ReactNode; onClo
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
-      role="dialog"
-      aria-modal="true"
+      role="dialog" aria-modal="true"
     >
       {children}
     </div>

@@ -50,7 +50,8 @@ export class RiskController {
 
   async findById(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const risk = await riskService.findById(req.params.id as string);
+      const { userId, role } = getUser(req);
+      const risk = await riskService.findById(req.params.id as string, userId, role);
       res.json(successResponse(risk, 'Riesgo obtenido exitosamente'));
     } catch (err) {
       next(err);

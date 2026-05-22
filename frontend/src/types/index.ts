@@ -30,6 +30,8 @@ export interface User {
   avatarUrl?: string;
   role: Role;
   isActive: boolean;
+  emailVerified?: string | null;
+  totpEnabled?: boolean;
   createdAt: string;
 }
 
@@ -311,6 +313,7 @@ export interface InstanceFactor {
 export interface InstanceComponent { id: string; name: string; orderIndex: number; factors: InstanceFactor[] }
 export interface QuestionnaireInstanceSummary {
   id: string; projectId: string; templateId: string; auditorId: string; status: ApprovalStatus;
+  dueDate?: string | null;
   createdAt: string; updatedAt: string;
   template: { formCode: string; name: string };
   project: { id: string; name: string; client: { businessName: string } | null } | null;
@@ -417,6 +420,31 @@ export interface AuditLog {
   user: { id: string; email: string; fullName: string };
 }
 
+// ─── Files ────────────────────────────────────────────────────────────────────
+
+export interface FileRecord {
+  id: string;
+  entityType: string;
+  entityId: string;
+  originalName: string;
+  storedName: string;
+  mimeType: string;
+  sizeBytes: number;
+  createdAt: string;
+  uploadedBy: { id: string; fullName: string };
+}
+
+// ─── Workflow ─────────────────────────────────────────────────────────────────
+
+export interface WorkflowTransitionItem {
+  id: string;
+  fromStatus: ApprovalStatus;
+  toStatus: ApprovalStatus;
+  comment: string | null;
+  createdAt: string;
+  user: { id: string; fullName: string; email: string };
+}
+
 // ─── Notifications ────────────────────────────────────────────────────────────
 
 export interface Notification {
@@ -425,6 +453,7 @@ export interface Notification {
   title: string;
   message: string;
   isRead: boolean;
+  metadata: Record<string, string> | null;
   createdAt: string;
 }
 

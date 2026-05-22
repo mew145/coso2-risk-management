@@ -25,6 +25,11 @@ const envSchema = z.object({
   SMTP_USER: z.string().optional(),
   SMTP_PASS: z.string().optional(),
   SMTP_FROM: z.string().default('noreply@deltaconsult.bo'),
+  // Observability
+  SENTRY_DSN: z.string().optional(),
+  SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(0.1),
+  RELEASE: z.string().optional(), // git SHA o tag para correlation
+  METRICS_TOKEN: z.string().optional(), // bearer requerido en /metrics
 });
 
 const parsed = envSchema.safeParse(process.env);

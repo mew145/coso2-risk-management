@@ -8,7 +8,9 @@ import { useAuthStore } from '@stores/authStore';
 const LoginPage = lazy(() => import('@pages/auth/LoginPage'));
 const ForgotPasswordPage = lazy(() => import('@pages/auth/ForgotPasswordPage'));
 const ResetPasswordPage = lazy(() => import('@pages/auth/ResetPasswordPage'));
+const AcceptInvitePage = lazy(() => import('@pages/auth/AcceptInvitePage'));
 const OAuthCallbackPage = lazy(() => import('@pages/auth/OAuthCallbackPage'));
+const VerifyEmailPage = lazy(() => import('@pages/auth/VerifyEmailPage'));
 const DashboardPage = lazy(() => import('@pages/DashboardPage'));
 const ProfilePage = lazy(() => import('@pages/profile/ProfilePage'));
 const UsersPage = lazy(() => import('@pages/admin/UsersPage'));
@@ -26,8 +28,12 @@ const RiskDetailPage = lazy(() => import('@pages/risks/RiskDetailPage'));
 const KRIsPage = lazy(() => import('@pages/kri/KRIsPage'));
 const KRIDetailPage = lazy(() => import('@pages/kri/KRIDetailPage'));
 const ReportesPage = lazy(() => import('@pages/reports/ReportesPage'));
+const NotificationsPage = lazy(() => import('@pages/notifications/NotificationsPage'));
 const AuditLogPage = lazy(() => import('@pages/admin/AuditLogPage'));
 const ExpertConfigPage = lazy(() => import('@pages/admin/ExpertConfigPage'));
+const SettingsPage = lazy(() => import('@pages/settings/SettingsPage'));
+const PrivacyPolicy = lazy(() => import('@pages/legal/PrivacyPolicy'));
+const TermsOfService = lazy(() => import('@pages/legal/TermsOfService'));
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { isAuthenticated } = useAuthStore();
@@ -55,7 +61,13 @@ export function AppRoutes() {
         <Route path="/login" element={<GuestRoute><LoginPage /></GuestRoute>} />
         <Route path="/forgot-password" element={<GuestRoute><ForgotPasswordPage /></GuestRoute>} />
         <Route path="/reset-password" element={<GuestRoute><ResetPasswordPage /></GuestRoute>} />
+        <Route path="/auth/accept-invite" element={<AcceptInvitePage />} />
         <Route path="/auth/oauth/callback" element={<OAuthCallbackPage />} />
+        <Route path="/auth/verify-email" element={<VerifyEmailPage />} />
+
+        {/* Páginas legales (públicas) */}
+        <Route path="/legal/privacy" element={<PrivacyPolicy />} />
+        <Route path="/legal/terms" element={<TermsOfService />} />
 
         {/* Protected */}
         <Route
@@ -84,9 +96,9 @@ export function AppRoutes() {
           <Route path="/admin/users" element={<UsersPage />} />
           <Route path="/admin/audit" element={<AuditLogPage />} />
           <Route path="/admin/expert" element={<ExpertConfigPage />} />
-          <Route path="/settings" element={<div>Configuración</div>} />
+          <Route path="/settings" element={<SettingsPage />} />
           <Route path="/profile" element={<ProfilePage />} />
-          <Route path="/notifications" element={<div>Notificaciones</div>} />
+          <Route path="/notifications" element={<NotificationsPage />} />
         </Route>
 
         <Route path="*" element={<Navigate to="/dashboard" replace />} />

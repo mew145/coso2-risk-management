@@ -154,6 +154,39 @@ export class ProjectRepository {
       select: projectSelect,
     });
   }
+
+  async findTeamWithUsers(projectId: string) {
+    const project = await prisma.auditProject.findFirst({
+      where: { id: projectId, deletedAt: null },
+      select: {
+        id: true,
+        managerId: true,
+        supervisorId: true,
+        auditors: { select: { auditorId: true } },
+      },
+    });
+    if (!project) return null;
+
+    const userIds = Array.from(new Set([
+      project.managerId,
+      project.supervisorId,
+      ...project.auditors.map((a) => a.auditorId),
+    ]));
+
+    const users = await prisma.user.findMany({
+      where: { id: { in: userIds }, deletedAt: null },
+      select: { id: true, fullName: true, email: true, avatarUrl: true, role: true, isActive: true },
+    });
+    const userById = new Map(users.map((u) => [u.id, u]));
+
+    return {
+      manager: userById.get(project.managerId) ?? null,
+      supervisor: userById.get(project.supervisorId) ?? null,
+      auditors: project.auditors
+        .map((a) => userById.get(a.auditorId))
+        .filter((u): u is NonNullable<typeof u> => !!u),
+    };
+  }
 }
 
 export const projectRepository = new ProjectRepository();

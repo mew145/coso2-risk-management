@@ -1,0 +1,91 @@
+# Production override — use with:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+#
+# Differences from dev:
+#   - pgAdmin removed (no dev tools in production)
+#   - NODE_ENV=production (HSTS, strict CSP, no source maps)
+#   - No hot-reload volumes (built images only)
+#   - DB/Redis ports not exposed to host (internal network only)
+#   - Redis password enforced
+#   - Restart policy: always
+
+services:
+  postgres:
+    ports: !reset []   # do NOT expose DB port to host in production
+    restart: always
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+          cpus: '2'
+        reservations:
+          memory: 1G
+          cpus: '0.5'
+
+  redis:
+    ports: !reset []   # do NOT expose Redis port to host in production
+    restart: always
+    command: >
+      redis-server
+      --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
+      --appendonly yes
+      --maxmemory 512mb
+      --maxmemory-policy allkeys-lru
+    deploy:
+      resources:
+        limits:
+          memory: 768M
+          cpus: '1'
+        reservations:
+          memory: 128M
+
+  backend:
+    restart: always
+    environment:
+      NODE_ENV: production
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+    volumes: !override
+      - backend-backups:/app/backups
+      - backend-uploads:/app/uploads
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+          cpus: '2'
+        reservations:
+          memory: 512M
+          cpus: '0.5'
+    # 12.6 log centralization: driver json-file con rotation evita disco lleno.
+    # Para Loki/ELK reemplazar driver por gelf/loki/syslog.
+    logging:
+      driver: json-file
+      options:
+        max-size: '100m'
+        max-file: '10'
+        labels: 'service=coso2-backend,env=production'
+
+  frontend:
+    restart: always
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.prod
+      args:
+        VITE_API_URL: ${VITE_API_URL:-/api/v1}
+        VITE_WS_URL: ${VITE_WS_URL:-}
+    ports: !override
+      - "80:80"  # nginx serves on port 80
+    environment: !reset {}  # nginx doesn't need Vite env vars at runtime
+    volumes: !reset []  # use built image, no source mounts
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: '0.5'
+    logging:
+      driver: json-file
+      options:
+        max-size: '50m'
+        max-file: '5'
+        labels: 'service=coso2-frontend,env=production'
+
+  pgadmin: !reset {}  # remove pgAdmin entirely in production

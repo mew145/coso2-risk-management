@@ -1,15 +1,18 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createHash } from 'node:crypto';
 
-// Mock prisma
-vi.mock('../config/prisma.js', () => ({
-  prisma: {
+// Mock prisma. $transaction delega callback al mismo prisma mock (simula tx inline).
+vi.mock('../config/prisma.js', () => {
+  const prismaMock: Record<string, unknown> = {
     user: { findUnique: vi.fn(), update: vi.fn() },
     session: { create: vi.fn(), findUnique: vi.fn(), delete: vi.fn(), deleteMany: vi.fn(), findMany: vi.fn() },
-    passwordResetToken: { create: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
+    passwordResetToken: { create: vi.fn(), findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
+    totpBackupCode: { createMany: vi.fn(), deleteMany: vi.fn(), findMany: vi.fn(), update: vi.fn(), count: vi.fn() },
     auditLog: { create: vi.fn() },
-  },
-}));
+    $transaction: vi.fn((cb: (tx: unknown) => Promise<unknown>) => cb(prismaMock)),
+  };
+  return { prisma: prismaMock };
+});
 
 // Mock email
 vi.mock('../shared/utils/email.js', () => ({
@@ -125,8 +128,9 @@ describe('AuthService — Password Reset & Change', () => {
       };
 
       vi.mocked(prisma.passwordResetToken.findUnique).mockResolvedValue(mockResetToken as any);
+      vi.mocked(prisma.passwordResetToken.updateMany).mockResolvedValue({ count: 1 } as any);
       vi.mocked(prisma.user.update).mockResolvedValue({} as any);
-      vi.mocked(prisma.passwordResetToken.update).mockResolvedValue({} as any);
+      vi.mocked(prisma.session.deleteMany).mockResolvedValue({ count: 0 } as any);
       vi.mocked(prisma.auditLog.create).mockResolvedValue({} as any);
 
       await authService.resetPassword(rawToken, 'NewPass1!');
@@ -137,11 +141,14 @@ describe('AuthService — Password Reset & Change', () => {
         data: { passwordHash: '$2b$12$hashedpassword' },
       });
 
-      // Should mark token as used
-      expect(prisma.passwordResetToken.update).toHaveBeenCalledWith({
-        where: { id: 'token-1' },
+      // Should mark token as used (updateMany con filtro usedAt:null)
+      expect(prisma.passwordResetToken.updateMany).toHaveBeenCalledWith({
+        where: { id: 'token-1', usedAt: null },
         data: { usedAt: expect.any(Date) },
       });
+
+      // Should invalidate sessions
+      expect(prisma.session.deleteMany).toHaveBeenCalledWith({ where: { userId: 'user-1' } });
 
       // Should create audit log
       expect(prisma.auditLog.create).toHaveBeenCalled();
@@ -203,6 +210,7 @@ describe('AuthService — Password Reset & Change', () => {
       vi.mocked(prisma.user.findUnique).mockResolvedValue(mockUser as any);
       vi.mocked(bcrypt.compare).mockResolvedValue(true as never);
       vi.mocked(prisma.user.update).mockResolvedValue({} as any);
+      vi.mocked(prisma.session.deleteMany).mockResolvedValue({ count: 0 } as any);
       vi.mocked(prisma.auditLog.create).mockResolvedValue({} as any);
 
       await authService.changePassword('user-1', 'OldPass1!', 'NewPass1!');
@@ -212,6 +220,8 @@ describe('AuthService — Password Reset & Change', () => {
         where: { id: 'user-1' },
         data: { passwordHash: '$2b$12$hashedpassword' },
       });
+      // Now invalidates sessions
+      expect(prisma.session.deleteMany).toHaveBeenCalled();
       expect(prisma.auditLog.create).toHaveBeenCalled();
     });
 
@@ -269,8 +279,9 @@ describe('AuthService — Password Reset & Change', () => {
             usedAt: null,
             expiresAt: new Date(Date.now() + 3600_000),
           } as any);
+          vi.mocked(prisma.passwordResetToken.updateMany).mockResolvedValue({ count: 1 } as any);
           vi.mocked(prisma.user.update).mockResolvedValue({} as any);
-          vi.mocked(prisma.passwordResetToken.update).mockResolvedValue({} as any);
+          vi.mocked(prisma.session.deleteMany).mockResolvedValue({ count: 0 } as any);
           vi.mocked(prisma.auditLog.create).mockResolvedValue({} as any);
 
           await expect(authService.resetPassword('any-token', password)).resolves.not.toThrow();

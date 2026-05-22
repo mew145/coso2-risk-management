@@ -48,8 +48,8 @@ services:
       PORT: 3000
       DATABASE_URL: postgresql://${DB_USER:-coso2_user}:${DB_PASSWORD:-coso2_pass}@postgres:5432/${DB_NAME:-coso2_db}
       REDIS_URL: redis://redis:6379
-      JWT_SECRET: ${JWT_SECRET:-dev_jwt_secret_change_in_production}
-      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-dev_refresh_secret_change_in_production}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?JWT_REFRESH_SECRET must be set in .env}
       FRONTEND_URL: http://localhost:5173
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET}
@@ -63,11 +63,20 @@ services:
       CHOKIDAR_USEPOLLING: "true"
       CHOKIDAR_INTERVAL: "500"
       TSX_WATCH_POLLING: "true"
+      CI: "true"
     volumes:
       - ./backend/src:/app/src
       - ./backend/prisma:/app/prisma
       - ./backend/prisma.config.ts:/app/prisma.config.ts
-      - backend-node-modules:/app/node_modules
+      - ./backend/assets:/app/assets
+      - backend-backups:/app/backups
+      - backend-uploads:/app/uploads
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:3000/api/v1/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
     depends_on:
       postgres:
         condition: service_healthy
@@ -101,10 +110,10 @@ services:
       VITE_WS_URL: http://localhost:3000
       CHOKIDAR_USEPOLLING: "true"
       CHOKIDAR_INTERVAL: "500"
+      CI: "true"
     volumes:
       - ./frontend/src:/app/src
       - ./frontend/public:/app/public
-      - frontend-node-modules:/app/node_modules
     depends_on:
       - backend
     networks:
@@ -113,8 +122,8 @@ services:
 volumes:
   postgres-data:
   redis-data:
-  backend-node-modules:
-  frontend-node-modules:
+  backend-backups:
+  backend-uploads:
 
 networks:
   coso2-network:

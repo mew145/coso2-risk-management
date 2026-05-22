@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Check, Loader2, Sparkles } from 'lucide-react';
+import {
+  ArrowLeft, Check, CheckCheck, Loader2, MessageCircle,
+  RotateCcw, Send, Sparkles, ChevronDown, ChevronUp,
+} from 'lucide-react';
 import { api } from '@lib/api';
 import { useAuthStore } from '@stores/authStore';
 import { Button } from '@components/ui/button';
@@ -16,8 +19,12 @@ import type {
   InstanceMainQuestion,
   QuestionnaireInstanceDetail,
   QuestionResponseData,
+  WorkflowTransitionItem,
 } from '../../types/index.js';
 import { StatusBadge } from './InstancesPage';
+import { FileAttachmentsCard } from '@components/files/FileAttachments';
+
+// ─── Workflow config ──────────────────────────────────────────────────────────
 
 const ALLOWED_TRANSITIONS: Record<ApprovalStatus, ApprovalStatus[]> = {
   EN_PROGRESO: ['PENDIENTE_REVISION'],
@@ -27,6 +34,70 @@ const ALLOWED_TRANSITIONS: Record<ApprovalStatus, ApprovalStatus[]> = {
   APROBADO: [],
 };
 
+interface ActionConfig {
+  label: string;
+  description: string;
+  icon: React.ElementType;
+  variant: 'navy' | 'gold' | 'outline' | 'amber' | 'emerald';
+  requiresComment: boolean;
+  confirmMessage?: string;
+}
+
+const ACTION_CONFIG: Record<ApprovalStatus, Partial<Record<ApprovalStatus, ActionConfig>>> = {
+  EN_PROGRESO: {
+    PENDIENTE_REVISION: {
+      label: 'Enviar a Revisión',
+      description: 'El cuestionario pasa a revisión por el supervisor.',
+      icon: Send,
+      variant: 'navy',
+      requiresComment: false,
+    },
+  },
+  PENDIENTE_REVISION: {
+    PENDIENTE_APROBACION: {
+      label: 'Elevar a Aprobación',
+      description: 'El cuestionario está listo para aprobación final.',
+      icon: CheckCheck,
+      variant: 'navy',
+      requiresComment: false,
+    },
+    OBSERVADO: {
+      label: 'Marcar como Observado',
+      description: 'El cuestionario requiere correcciones por el auditor.',
+      icon: MessageCircle,
+      variant: 'amber',
+      requiresComment: true,
+    },
+  },
+  OBSERVADO: {
+    EN_PROGRESO: {
+      label: 'Reabrir',
+      description: 'El auditor puede continuar respondiendo el cuestionario.',
+      icon: RotateCcw,
+      variant: 'outline',
+      requiresComment: false,
+    },
+  },
+  PENDIENTE_APROBACION: {
+    APROBADO: {
+      label: 'Aprobar',
+      description: 'El cuestionario queda aprobado y las respuestas se bloquean.',
+      icon: Check,
+      variant: 'emerald',
+      requiresComment: false,
+      confirmMessage: '¿Aprobar este cuestionario? Esta acción es irreversible — las respuestas quedarán bloqueadas.',
+    },
+    OBSERVADO: {
+      label: 'Marcar como Observado',
+      description: 'Devolver al auditor con observaciones antes de aprobar.',
+      icon: MessageCircle,
+      variant: 'amber',
+      requiresComment: true,
+    },
+  },
+  APROBADO: {},
+};
+
 const STATUS_LABELS: Record<ApprovalStatus, string> = {
   EN_PROGRESO: 'En Progreso',
   PENDIENTE_REVISION: 'Pendiente Revisión',
@@ -34,6 +105,221 @@ const STATUS_LABELS: Record<ApprovalStatus, string> = {
   PENDIENTE_APROBACION: 'Pend. Aprobación',
   APROBADO: 'Aprobado',
 };
+
+// ─── Workflow panel ───────────────────────────────────────────────────────────
+
+function WorkflowPanel({
+  instance,
+  canManage,
+  onStatusChanged,
+}: {
+  instance: QuestionnaireInstanceDetail;
+  canManage: boolean;
+  onStatusChanged: () => void;
+}) {
+  const [pending, setPending] = useState<ApprovalStatus | null>(null);
+  const [comment, setComment] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [transitions, setTransitions] = useState<WorkflowTransitionItem[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
+
+  const allowedNext = ALLOWED_TRANSITIONS[instance.status] ?? [];
+  const actions = ACTION_CONFIG[instance.status] ?? {};
+
+  useEffect(() => {
+    api
+      .get<ApiResponse<WorkflowTransitionItem[]>>(`/questionnaires/instances/${instance.id}/transitions`)
+      .then(({ data }) => { if (data.success && data.data) setTransitions(data.data); })
+      .catch(() => {});
+  }, [instance.id, instance.status]);
+
+  const handleSelect = (target: ApprovalStatus) => {
+    const cfg = actions[target];
+    if (!cfg) return;
+    if (cfg.confirmMessage) {
+      if (!window.confirm(cfg.confirmMessage)) return;
+    }
+    setPending(target);
+    setComment('');
+    setError(null);
+  };
+
+  const handleSubmit = async () => {
+    if (!pending) return;
+    const cfg = actions[pending];
+    if (cfg?.requiresComment && !comment.trim()) {
+      setError('El comentario es obligatorio para esta transición.');
+      return;
+    }
+    setSubmitting(true); setError(null);
+    try {
+      await api.patch(`/questionnaires/instances/${instance.id}/status`, {
+        status: pending,
+        comment: comment.trim() || undefined,
+      });
+      setPending(null);
+      setComment('');
+      onStatusChanged();
+    } catch (err: unknown) {
+      const resp = (err as { response?: { data?: { message?: string } } })?.response?.data;
+      setError(resp?.message ?? 'Error al cambiar estado');
+    } finally { setSubmitting(false); }
+  };
+
+  const btnClass = (variant: ActionConfig['variant']) => {
+    if (variant === 'navy') return 'bg-[#1B3A5C] text-white hover:bg-[#1B3A5C]/90';
+    if (variant === 'gold') return 'bg-[#E8A838] text-white hover:bg-[#E8A838]/90';
+    if (variant === 'amber') return 'bg-amber-500 text-white hover:bg-amber-600';
+    if (variant === 'emerald') return 'bg-emerald-600 text-white hover:bg-emerald-700';
+    return '';
+  };
+
+  return (
+    <Card>
+      <CardContent className="p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">Flujo de Aprobación</h2>
+          <StatusBadge status={instance.status} />
+        </div>
+
+        {/* State machine visualization */}
+        <div className="flex items-center gap-1 overflow-x-auto pb-1">
+          {(['EN_PROGRESO', 'PENDIENTE_REVISION', 'PENDIENTE_APROBACION', 'APROBADO'] as ApprovalStatus[]).map((s, i, arr) => {
+            const states = ['EN_PROGRESO', 'PENDIENTE_REVISION', 'PENDIENTE_APROBACION', 'APROBADO'] as ApprovalStatus[];
+            const currentIdx = states.indexOf(instance.status === 'OBSERVADO' ? 'EN_PROGRESO' : instance.status);
+            const thisIdx = states.indexOf(s);
+            const isDone = thisIdx < currentIdx || instance.status === 'APROBADO';
+            const isCurrent = s === instance.status || (instance.status === 'OBSERVADO' && s === 'EN_PROGRESO');
+            return (
+              <div key={s} className="flex items-center gap-1 shrink-0">
+                <div className={`flex flex-col items-center gap-0.5`}>
+                  <div className={`size-6 rounded-full flex items-center justify-center text-xs font-bold border-2 ${
+                    isDone ? 'bg-[#1B3A5C] border-[#1B3A5C] text-white'
+                    : isCurrent ? 'border-[#1B3A5C] bg-white text-[#1B3A5C] dark:bg-gray-900'
+                    : 'border-muted bg-muted text-muted-foreground'
+                  }`}>
+                    {isDone ? <Check className="size-3" /> : i + 1}
+                  </div>
+                  <span className="text-[10px] text-muted-foreground whitespace-nowrap">{STATUS_LABELS[s]}</span>
+                </div>
+                {i < arr.length - 1 && (
+                  <div className={`h-0.5 w-8 mt-[-10px] ${isDone ? 'bg-[#1B3A5C]' : 'bg-muted'}`} />
+                )}
+              </div>
+            );
+          })}
+          {instance.status === 'OBSERVADO' && (
+            <span className="ml-2 text-xs text-amber-600 font-medium">(Observado — pendiente corrección)</span>
+          )}
+        </div>
+
+        {/* Action buttons */}
+        {canManage && allowedNext.length > 0 && (
+          <div className="space-y-3">
+            <div className="flex flex-wrap gap-2">
+              {allowedNext.map((target) => {
+                const cfg = actions[target];
+                if (!cfg) return null;
+                const Ic = cfg.icon;
+                return (
+                  <button
+                    key={target}
+                    onClick={() => handleSelect(target)}
+                    className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${btnClass(cfg.variant)} ${pending === target ? 'ring-2 ring-offset-1 ring-current' : ''}`}
+                  >
+                    <Ic className="size-3.5" />
+                    {cfg.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {pending && (
+              <div className="rounded-md border bg-muted/30 p-3 space-y-3">
+                {(() => {
+                  const cfg = actions[pending];
+                  if (!cfg) return null;
+                  return (
+                    <>
+                      <p className="text-sm text-muted-foreground">{cfg.description}</p>
+                      <div>
+                        <label className="text-xs font-medium text-muted-foreground">
+                          Comentario {cfg.requiresComment ? '*' : '(opcional)'}
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={comment}
+                          onChange={(e) => setComment(e.target.value)}
+                          placeholder={cfg.requiresComment ? 'Ingresa las observaciones...' : 'Comentario opcional...'}
+                          className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-ring"
+                        />
+                      </div>
+                      {error && <p className="text-xs text-red-600">{error}</p>}
+                      <div className="flex justify-end gap-2">
+                        <Button size="sm" variant="outline" onClick={() => { setPending(null); setComment(''); setError(null); }}>
+                          Cancelar
+                        </Button>
+                        <Button size="sm" disabled={submitting} onClick={handleSubmit} className={btnClass(cfg.variant)}>
+                          {submitting && <Loader2 className="size-3.5 animate-spin" />}
+                          Confirmar: {cfg.label}
+                        </Button>
+                      </div>
+                    </>
+                  );
+                })()}
+              </div>
+            )}
+          </div>
+        )}
+
+        {instance.status === 'APROBADO' && (
+          <p className="text-sm text-emerald-700 dark:text-emerald-400 font-medium">
+            ✓ Cuestionario aprobado — respuestas bloqueadas.
+          </p>
+        )}
+
+        {/* Transition history */}
+        {transitions.length > 0 && (
+          <div>
+            <button
+              onClick={() => setHistoryOpen((v) => !v)}
+              className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors"
+            >
+              {historyOpen ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+              Historial de transiciones ({transitions.length})
+            </button>
+            {historyOpen && (
+              <div className="mt-2 space-y-2">
+                {transitions.map((t) => (
+                  <div key={t.id} className="flex gap-3 text-xs">
+                    <div className="flex flex-col items-center">
+                      <div className="size-2 rounded-full bg-[#1B3A5C] mt-1 shrink-0" />
+                      <div className="w-px flex-1 bg-border" />
+                    </div>
+                    <div className="pb-2">
+                      <p className="text-foreground">
+                        <span className="font-medium">{t.user.fullName}</span>
+                        {' '}cambió de{' '}
+                        <span className="font-mono">{STATUS_LABELS[t.fromStatus]}</span>
+                        {' '}→{' '}
+                        <span className="font-mono font-medium">{STATUS_LABELS[t.toStatus]}</span>
+                      </p>
+                      {t.comment && <p className="mt-0.5 text-muted-foreground italic">"{t.comment}"</p>}
+                      <p className="mt-0.5 text-muted-foreground">{new Date(t.createdAt).toLocaleString()}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+// ─── Question form ────────────────────────────────────────────────────────────
 
 interface LocalResponseState {
   designAnswer: DesignAnswer | null;
@@ -189,6 +475,8 @@ function QuestionRow({
   );
 }
 
+// ─── Page ─────────────────────────────────────────────────────────────────────
+
 export default function InstanceRespondPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -199,8 +487,6 @@ export default function InstanceRespondPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [localState, setLocalState] = useState<Record<string, LocalResponseState>>({});
-  const [showStatusMenu, setShowStatusMenu] = useState(false);
-  const [changingStatus, setChangingStatus] = useState(false);
 
   const fetchInstance = useCallback(async () => {
     if (!id) return;
@@ -248,27 +534,15 @@ export default function InstanceRespondPage() {
     }
   }, [instance, localState]);
 
-  const handleChangeStatus = async (newStatus: ApprovalStatus) => {
-    if (!instance) return;
-    setChangingStatus(true); setShowStatusMenu(false);
-    try {
-      await api.patch(`/questionnaires/instances/${instance.id}/status`, { status: newStatus });
-      await fetchInstance();
-    } catch (err: unknown) {
-      const resp = (err as { response?: { data?: { message?: string } } })?.response?.data;
-      setError(resp?.message ?? 'Error al cambiar estado');
-    } finally { setChangingStatus(false); }
-  };
-
   if (loading) return <div className="flex items-center justify-center py-12"><LoadingSpinner size="lg" /></div>;
   if (error) return <ErrorMessage message={error} />;
   if (!instance) return <ErrorMessage message="Instancia no encontrada" />;
 
-  const allowedNext = ALLOWED_TRANSITIONS[instance.status] ?? [];
   const pct = instance.progress.total > 0 ? Math.round((instance.progress.answered / instance.progress.total) * 100) : 0;
 
   return (
     <div className="space-y-6">
+      {/* Header */}
       <div>
         <Button variant="ghost" size="sm" className="mb-2" onClick={() => navigate('/questionnaires/instances')}>
           <ArrowLeft className="size-4" />Volver
@@ -282,37 +556,14 @@ export default function InstanceRespondPage() {
               {instance.project?.name ?? '—'} {instance.project?.client?.businessName ? `· ${instance.project.client.businessName}` : ''}
             </p>
           </div>
-          <div className="flex items-start gap-2">
-            <Button size="sm" variant="outline" onClick={() => navigate(`/questionnaires/instances/${instance.id}/diagnosis`)}>
-              <Sparkles className="size-3.5" />
-              Ver Diagnóstico
-            </Button>
-            <StatusBadge status={instance.status} />
-            {canManage && allowedNext.length > 0 && (
-              <div className="relative">
-                <Button size="sm" variant="outline" disabled={changingStatus} onClick={() => setShowStatusMenu((v) => !v)}>
-                  {changingStatus && <Loader2 className="size-3.5 animate-spin" />}
-                  Cambiar Estado
-                </Button>
-                {showStatusMenu && (
-                  <div className="absolute right-0 z-10 mt-1 w-56 rounded-md border bg-card shadow-lg">
-                    {allowedNext.map((s) => (
-                      <button
-                        key={s}
-                        onClick={() => handleChangeStatus(s)}
-                        className="block w-full px-3 py-2 text-left text-sm hover:bg-muted"
-                      >
-                        → {STATUS_LABELS[s]}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
+          <Button size="sm" variant="outline" onClick={() => navigate(`/questionnaires/instances/${instance.id}/diagnosis`)}>
+            <Sparkles className="size-3.5" />
+            Ver Diagnóstico
+          </Button>
         </div>
       </div>
 
+      {/* Progress */}
       <Card>
         <CardContent className="p-4">
           <div className="flex items-center justify-between text-sm">
@@ -325,6 +576,18 @@ export default function InstanceRespondPage() {
         </CardContent>
       </Card>
 
+      {/* Workflow panel */}
+      <WorkflowPanel instance={instance} canManage={canManage} onStatusChanged={fetchInstance} />
+
+      {/* Evidence files */}
+      <FileAttachmentsCard
+        entityType="QuestionnaireInstance"
+        entityId={instance.id}
+        readOnly={readOnly}
+        title="Evidencias del Cuestionario"
+      />
+
+      {/* Questions */}
       <div className="space-y-4">
         {instance.components.map((c) => (
           <Card key={c.id}>

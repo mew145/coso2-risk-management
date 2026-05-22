@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { authenticate } from '../../middleware/auth.middleware.js';
 import { requireRole } from '../../middleware/rbac.middleware.js';
 import { validate, validateQuery } from '../../middleware/validation.middleware.js';
+import { idempotency } from '../../middleware/idempotency.middleware.js';
 import {
   CreateKRIDto,
   UpdateKRIDto,
@@ -25,6 +26,7 @@ kriRouter.get(
 kriRouter.post(
   '/',
   requireRole('ADMIN', 'GERENTE'),
+  idempotency,
   validate(CreateKRIDto),
   (req, res, next) => kriController.create(req, res, next),
 );

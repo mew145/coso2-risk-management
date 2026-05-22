@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, ClipboardList, Search, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, Loader2, Search, X } from 'lucide-react';
 import { api } from '@lib/api';
+import { downloadFile } from '@lib/download';
+import { toast, toastError } from '@lib/toast';
 import { Button } from '@components/ui/button';
 import { Input } from '@components/ui/input';
-import { Card, CardContent, CardHeader, CardTitle } from '@components/ui/card';
 import { LoadingSpinner } from '@components/shared/LoadingSpinner';
 import { ErrorMessage } from '@components/shared/ErrorMessage';
+import { PageHead } from '@components/ui/PageHead';
 import type { ApiResponse, AuditAction, AuditLog, PaginatedResult } from '../../types/index.js';
 
 const ACTION_LABELS: Record<AuditAction, string> = {
@@ -20,14 +22,14 @@ const ACTION_LABELS: Record<AuditAction, string> = {
 };
 
 const ACTION_COLORS: Record<AuditAction, string> = {
-  CREATE: 'bg-emerald-100 text-emerald-700',
-  UPDATE: 'bg-blue-100 text-blue-700',
-  DELETE: 'bg-red-100 text-red-700',
-  LOGIN: 'bg-slate-100 text-slate-600',
-  LOGOUT: 'bg-slate-100 text-slate-600',
-  LOGIN_FAILED: 'bg-orange-100 text-orange-700',
-  ACCOUNT_LOCKED: 'bg-red-100 text-red-700',
-  EXPORT: 'bg-purple-100 text-purple-700',
+  CREATE:         'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400',
+  UPDATE:         'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400',
+  DELETE:         'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400',
+  LOGIN:          'bg-slate-100 text-slate-600 dark:bg-slate-800/50 dark:text-slate-400',
+  LOGOUT:         'bg-slate-100 text-slate-600 dark:bg-slate-800/50 dark:text-slate-400',
+  LOGIN_FAILED:   'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400',
+  ACCOUNT_LOCKED: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400',
+  EXPORT:         'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400',
 };
 
 const AUDIT_ACTIONS: AuditAction[] = [
@@ -59,6 +61,8 @@ export default function AuditLogPage() {
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
   const [appliedFilters, setAppliedFilters] = useState<Filters>(EMPTY_FILTERS);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [exporting, setExporting] = useState<'xlsx' | 'csv' | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   const LIMIT = 25;
 
@@ -126,233 +130,315 @@ export default function AuditLogPage() {
   const hasActiveFilters = Object.values(appliedFilters).some(Boolean);
   const page = cursorStack.length + 1;
 
+  const exportLogs = async (format: 'xlsx' | 'csv') => {
+    setExporting(format);
+    setExportError(null);
+    try {
+      const params = new URLSearchParams({ format });
+      if (appliedFilters.entityType) params.set('entityType', appliedFilters.entityType);
+      if (appliedFilters.action) params.set('action', appliedFilters.action);
+      if (appliedFilters.dateFrom) params.set('dateFrom', new Date(appliedFilters.dateFrom).toISOString());
+      if (appliedFilters.dateTo) {
+        const d = new Date(appliedFilters.dateTo);
+        d.setHours(23, 59, 59, 999);
+        params.set('dateTo', d.toISOString());
+      }
+      const stamp = new Date().toISOString().slice(0, 10);
+      await downloadFile(`/audit/export?${params.toString()}`, `auditoria-${stamp}.${format}`);
+      toast.success(`Exportación ${format.toUpperCase()} completada`);
+    } catch (err) {
+      setExportError('Error al exportar los registros.');
+      toastError(err, 'Error al exportar los registros');
+    } finally {
+      setExporting(null);
+    }
+  };
+
   return (
-    <div className="flex flex-col gap-6 p-6">
-      {/* Header */}
-      <div className="flex items-center gap-3">
-        <div className="flex size-10 items-center justify-center rounded-lg bg-[#1B3A5C]">
-          <ClipboardList className="size-5 text-white" />
+    <div className="space-y-6">
+      <PageHead
+        title="Trazabilidad"
+        sub="Registro completo de todas las acciones del sistema (COSO II — Control de actividades)"
+      />
+
+      {/* Filters panel */}
+      <div
+        className="rounded-xl border p-5"
+        style={{
+          background: 'var(--ds-bg-elev)',
+          borderColor: 'var(--ds-border)',
+        }}
+      >
+        <p className="mb-3 text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--ds-fg-subtle)]">
+          Filtros
+        </p>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="flex flex-col gap-1">
+            <label className="text-[11.5px] text-[var(--ds-fg-muted)]">Tipo de entidad</label>
+            <select
+              value={filters.entityType}
+              onChange={(e) => setFilters((f) => ({ ...f, entityType: e.target.value }))}
+              className="h-[34px] rounded-lg border px-3 text-[13px] focus:outline-none focus:ring-2"
+              style={{
+                background: 'var(--ds-bg)',
+                borderColor: 'var(--ds-border)',
+                color: 'var(--ds-fg)',
+              }}
+            >
+              <option value="">Todos</option>
+              {ENTITY_TYPES.map((t) => (
+                <option key={t} value={t}>{t}</option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <label className="text-[11.5px] text-[var(--ds-fg-muted)]">Acción</label>
+            <select
+              value={filters.action}
+              onChange={(e) => setFilters((f) => ({ ...f, action: e.target.value }))}
+              className="h-[34px] rounded-lg border px-3 text-[13px] focus:outline-none focus:ring-2"
+              style={{
+                background: 'var(--ds-bg)',
+                borderColor: 'var(--ds-border)',
+                color: 'var(--ds-fg)',
+              }}
+            >
+              <option value="">Todas</option>
+              {AUDIT_ACTIONS.map((a) => (
+                <option key={a} value={a}>{ACTION_LABELS[a]}</option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <label className="text-[11.5px] text-[var(--ds-fg-muted)]">Desde</label>
+            <Input
+              type="date"
+              value={filters.dateFrom}
+              onChange={(e) => setFilters((f) => ({ ...f, dateFrom: e.target.value }))}
+              className="h-[34px] text-[13px]"
+            />
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <label className="text-[11.5px] text-[var(--ds-fg-muted)]">Hasta</label>
+            <Input
+              type="date"
+              value={filters.dateTo}
+              onChange={(e) => setFilters((f) => ({ ...f, dateTo: e.target.value }))}
+              className="h-[34px] text-[13px]"
+            />
+          </div>
         </div>
-        <div>
-          <h1 className="text-2xl font-bold text-[#1B3A5C]">Trazabilidad</h1>
-          <p className="text-sm text-muted-foreground">
-            Registro completo de todas las acciones del sistema (COSO II — Control de actividades)
-          </p>
+
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <Button
+            onClick={applyFilters}
+            className="h-8 gap-1.5 rounded-lg bg-[#1B3A5C] px-3 text-[12.5px] text-white hover:bg-[#15304d]"
+          >
+            <Search className="size-3.5" />
+            Buscar
+          </Button>
+          {hasActiveFilters && (
+            <Button
+              variant="outline"
+              onClick={clearFilters}
+              className="h-8 gap-1.5 rounded-lg px-3 text-[12.5px]"
+            >
+              <X className="size-3.5" />
+              Limpiar
+            </Button>
+          )}
+          <div className="ml-auto flex gap-2">
+            <Button
+              variant="outline"
+              disabled={exporting !== null}
+              onClick={() => exportLogs('xlsx')}
+              className="h-8 gap-1.5 rounded-lg px-3 text-[12.5px]"
+            >
+              {exporting === 'xlsx' ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}
+              Exportar XLSX
+            </Button>
+            <Button
+              variant="outline"
+              disabled={exporting !== null}
+              onClick={() => exportLogs('csv')}
+              className="h-8 gap-1.5 rounded-lg px-3 text-[12.5px]"
+            >
+              {exporting === 'csv' ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}
+              Exportar CSV
+            </Button>
+          </div>
         </div>
+        {exportError && (
+          <p className="mt-2 text-[11.5px] text-red-600">{exportError}</p>
+        )}
       </div>
 
-      {/* Filters */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-sm font-medium text-muted-foreground">Filtros</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="flex flex-col gap-1">
-              <label className="text-xs text-muted-foreground">Tipo de entidad</label>
-              <select
-                value={filters.entityType}
-                onChange={(e) => setFilters((f) => ({ ...f, entityType: e.target.value }))}
-                className="rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-              >
-                <option value="">Todos</option>
-                {ENTITY_TYPES.map((t) => (
-                  <option key={t} value={t}>{t}</option>
-                ))}
-              </select>
-            </div>
-
-            <div className="flex flex-col gap-1">
-              <label className="text-xs text-muted-foreground">Acción</label>
-              <select
-                value={filters.action}
-                onChange={(e) => setFilters((f) => ({ ...f, action: e.target.value }))}
-                className="rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-              >
-                <option value="">Todas</option>
-                {AUDIT_ACTIONS.map((a) => (
-                  <option key={a} value={a}>{ACTION_LABELS[a]}</option>
-                ))}
-              </select>
-            </div>
-
-            <div className="flex flex-col gap-1">
-              <label className="text-xs text-muted-foreground">Desde</label>
-              <Input
-                type="date"
-                value={filters.dateFrom}
-                onChange={(e) => setFilters((f) => ({ ...f, dateFrom: e.target.value }))}
-              />
-            </div>
-
-            <div className="flex flex-col gap-1">
-              <label className="text-xs text-muted-foreground">Hasta</label>
-              <Input
-                type="date"
-                value={filters.dateTo}
-                onChange={(e) => setFilters((f) => ({ ...f, dateTo: e.target.value }))}
-              />
-            </div>
-          </div>
-
-          <div className="mt-3 flex gap-2">
-            <Button onClick={applyFilters} className="bg-[#1B3A5C] text-white hover:bg-[#15304d]">
-              <Search className="mr-2 size-4" />
-              Buscar
-            </Button>
-            {hasActiveFilters && (
-              <Button variant="outline" onClick={clearFilters}>
-                <X className="mr-2 size-4" />
-                Limpiar
-              </Button>
-            )}
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Table */}
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between rounded-t-lg bg-[#1B3A5C] py-4">
-          <CardTitle className="text-base text-white">
+      {/* Table card */}
+      <div
+        className="overflow-hidden rounded-xl border"
+        style={{ background: 'var(--ds-bg-elev)', borderColor: 'var(--ds-border)' }}
+      >
+        {/* Table header */}
+        <div
+          className="flex items-center justify-between px-5 py-3.5 border-b"
+          style={{ background: 'var(--ds-bg-sunken)', borderColor: 'var(--ds-border)' }}
+        >
+          <span className="text-[13px] font-medium text-[var(--ds-fg)]">
             Registros
             {!loading && (
-              <span className="ml-2 text-sm font-normal opacity-75">
+              <span className="ml-2 text-[12px] font-normal text-[var(--ds-fg-muted)]">
                 ({totalCount.toLocaleString('es-BO')} total)
               </span>
             )}
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="p-0">
-          {loading ? (
-            <div className="flex items-center justify-center py-12">
-              <LoadingSpinner size="sm" />
-            </div>
-          ) : error ? (
-            <div className="p-4">
-              <ErrorMessage message={error} />
-            </div>
-          ) : items.length === 0 ? (
-            <div className="py-12 text-center text-sm text-muted-foreground">
-              No hay registros con los filtros seleccionados.
-            </div>
-          ) : (
-            <>
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b bg-muted/40">
-                      <th className="px-4 py-3 text-left font-medium text-muted-foreground">Fecha</th>
-                      <th className="px-4 py-3 text-left font-medium text-muted-foreground">Usuario</th>
-                      <th className="px-4 py-3 text-left font-medium text-muted-foreground">Acción</th>
-                      <th className="px-4 py-3 text-left font-medium text-muted-foreground">Entidad</th>
-                      <th className="px-4 py-3 text-left font-medium text-muted-foreground">ID Entidad</th>
-                      <th className="px-4 py-3 text-left font-medium text-muted-foreground">IP</th>
-                      <th className="px-4 py-3 text-right font-medium text-muted-foreground">Detalle</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y">
-                    {items.map((log) => (
-                      <>
-                        <tr
-                          key={log.id}
-                          className="hover:bg-muted/30 cursor-pointer transition-colors"
-                          onClick={() => setExpandedId(expandedId === log.id ? null : log.id)}
-                        >
-                          <td className="px-4 py-3 text-xs text-muted-foreground whitespace-nowrap">
-                            {new Date(log.createdAt).toLocaleString('es-BO', {
-                              year: 'numeric', month: '2-digit', day: '2-digit',
-                              hour: '2-digit', minute: '2-digit',
-                            })}
-                          </td>
-                          <td className="px-4 py-3">
-                            <div className="font-medium">{log.user.fullName}</div>
-                            <div className="text-xs text-muted-foreground">{log.user.email}</div>
-                          </td>
-                          <td className="px-4 py-3">
-                            <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${ACTION_COLORS[log.action]}`}>
-                              {ACTION_LABELS[log.action]}
-                            </span>
-                          </td>
-                          <td className="px-4 py-3 font-mono text-xs">{log.entityType}</td>
-                          <td className="px-4 py-3 font-mono text-xs text-muted-foreground">
-                            {log.entityId.slice(0, 8)}…
-                          </td>
-                          <td className="px-4 py-3 text-xs text-muted-foreground">
-                            {log.ipAddress ?? '—'}
-                          </td>
-                          <td className="px-4 py-3 text-right">
-                            <span className="text-xs text-[#1B3A5C] underline cursor-pointer">
-                              {expandedId === log.id ? 'Ocultar' : 'Ver cambios'}
-                            </span>
+          </span>
+        </div>
+
+        {loading ? (
+          <div className="flex items-center justify-center py-12">
+            <LoadingSpinner size="sm" />
+          </div>
+        ) : error ? (
+          <div className="p-5">
+            <ErrorMessage message={error} />
+          </div>
+        ) : items.length === 0 ? (
+          <div className="py-12 text-center text-[13px] text-[var(--ds-fg-muted)]">
+            No hay registros con los filtros seleccionados.
+          </div>
+        ) : (
+          <>
+            <div className="overflow-x-auto">
+              <table className="w-full text-[13px]">
+                <thead>
+                  <tr
+                    className="border-b"
+                    style={{ background: 'var(--ds-bg-sunken)', borderColor: 'var(--ds-border)' }}
+                  >
+                    <th className="px-4 py-3 text-left text-[11.5px] font-medium uppercase tracking-[0.05em] text-[var(--ds-fg-subtle)]">Fecha</th>
+                    <th className="px-4 py-3 text-left text-[11.5px] font-medium uppercase tracking-[0.05em] text-[var(--ds-fg-subtle)]">Usuario</th>
+                    <th className="px-4 py-3 text-left text-[11.5px] font-medium uppercase tracking-[0.05em] text-[var(--ds-fg-subtle)]">Acción</th>
+                    <th className="px-4 py-3 text-left text-[11.5px] font-medium uppercase tracking-[0.05em] text-[var(--ds-fg-subtle)]">Entidad</th>
+                    <th className="px-4 py-3 text-left text-[11.5px] font-medium uppercase tracking-[0.05em] text-[var(--ds-fg-subtle)]">ID</th>
+                    <th className="px-4 py-3 text-left text-[11.5px] font-medium uppercase tracking-[0.05em] text-[var(--ds-fg-subtle)]">IP</th>
+                    <th className="px-4 py-3 text-right text-[11.5px] font-medium uppercase tracking-[0.05em] text-[var(--ds-fg-subtle)]">Detalle</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {items.map((log) => (
+                    <>
+                      <tr
+                        key={log.id}
+                        className="cursor-pointer border-b transition-colors hover:bg-[var(--ds-hover)]"
+                        style={{ borderColor: 'var(--ds-border)' }}
+                        onClick={() => setExpandedId(expandedId === log.id ? null : log.id)}
+                      >
+                        <td className="px-4 py-3 text-[12px] text-[var(--ds-fg-muted)] whitespace-nowrap">
+                          {new Date(log.createdAt).toLocaleString('es-BO', {
+                            year: 'numeric', month: '2-digit', day: '2-digit',
+                            hour: '2-digit', minute: '2-digit',
+                          })}
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="font-medium text-[var(--ds-fg)]">{log.user.fullName}</div>
+                          <div className="text-[11.5px] text-[var(--ds-fg-muted)]">{log.user.email}</div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <span className={`inline-flex rounded-full px-2 py-0.5 text-[11.5px] font-medium ${ACTION_COLORS[log.action]}`}>
+                            {ACTION_LABELS[log.action]}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 font-mono text-[12px] text-[var(--ds-fg-muted)]">{log.entityType}</td>
+                        <td className="px-4 py-3 font-mono text-[12px] text-[var(--ds-fg-subtle)]">
+                          {log.entityId.slice(0, 8)}…
+                        </td>
+                        <td className="px-4 py-3 text-[12px] text-[var(--ds-fg-muted)]">
+                          {log.ipAddress ?? '—'}
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          <span className="cursor-pointer text-[12px] font-medium text-[#1B3A5C] underline dark:text-[#8ab3dc]">
+                            {expandedId === log.id ? 'Ocultar' : 'Ver cambios'}
+                          </span>
+                        </td>
+                      </tr>
+                      {expandedId === log.id && (
+                        <tr key={`${log.id}-detail`}>
+                          <td
+                            colSpan={7}
+                            className="border-b px-6 py-4"
+                            style={{
+                              background: 'var(--ds-bg-sunken)',
+                              borderColor: 'var(--ds-border)',
+                            }}
+                          >
+                            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                              {log.previousValues !== null && (
+                                <div>
+                                  <p className="mb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--ds-fg-subtle)]">
+                                    Valores anteriores
+                                  </p>
+                                  <pre className="overflow-x-auto rounded-lg border p-3 text-[11.5px] bg-red-50 border-red-100 text-red-800 dark:bg-red-900/20 dark:border-red-900/40 dark:text-red-300">
+                                    {JSON.stringify(log.previousValues, null, 2)}
+                                  </pre>
+                                </div>
+                              )}
+                              {log.newValues !== null && (
+                                <div>
+                                  <p className="mb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--ds-fg-subtle)]">
+                                    Valores nuevos
+                                  </p>
+                                  <pre className="overflow-x-auto rounded-lg border p-3 text-[11.5px] bg-emerald-50 border-emerald-100 text-emerald-800 dark:bg-emerald-900/20 dark:border-emerald-900/40 dark:text-emerald-300">
+                                    {JSON.stringify(log.newValues, null, 2)}
+                                  </pre>
+                                </div>
+                              )}
+                              {log.previousValues === null && log.newValues === null && (
+                                <p className="text-[12px] text-[var(--ds-fg-muted)]">Sin datos de cambio registrados.</p>
+                              )}
+                            </div>
                           </td>
                         </tr>
-                        {expandedId === log.id && (
-                          <tr key={`${log.id}-detail`} className="bg-muted/20">
-                            <td colSpan={7} className="px-6 py-4">
-                              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                                {log.previousValues !== null && (
-                                  <div>
-                                    <p className="mb-1 text-xs font-semibold text-muted-foreground uppercase tracking-wide">
-                                      Valores anteriores
-                                    </p>
-                                    <pre className="rounded bg-red-50 border border-red-100 p-3 text-xs overflow-x-auto text-red-800">
-                                      {JSON.stringify(log.previousValues, null, 2)}
-                                    </pre>
-                                  </div>
-                                )}
-                                {log.newValues !== null && (
-                                  <div>
-                                    <p className="mb-1 text-xs font-semibold text-muted-foreground uppercase tracking-wide">
-                                      Valores nuevos
-                                    </p>
-                                    <pre className="rounded bg-emerald-50 border border-emerald-100 p-3 text-xs overflow-x-auto text-emerald-800">
-                                      {JSON.stringify(log.newValues, null, 2)}
-                                    </pre>
-                                  </div>
-                                )}
-                                {log.previousValues === null && log.newValues === null && (
-                                  <p className="text-xs text-muted-foreground">Sin datos de cambio registrados.</p>
-                                )}
-                              </div>
-                            </td>
-                          </tr>
-                        )}
-                      </>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                      )}
+                    </>
+                  ))}
+                </tbody>
+              </table>
+            </div>
 
-              {/* Pagination */}
-              <div className="flex items-center justify-between border-t px-4 py-3">
-                <span className="text-xs text-muted-foreground">
-                  Página {page}
-                </span>
-                <div className="flex gap-2">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={cursorStack.length === 0}
-                    onClick={goPrev}
-                  >
-                    <ChevronLeft className="size-4" />
-                    Anterior
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={!nextCursor}
-                    onClick={goNext}
-                  >
-                    Siguiente
-                    <ChevronRight className="size-4" />
-                  </Button>
-                </div>
+            {/* Pagination */}
+            <div
+              className="flex items-center justify-between border-t px-4 py-3"
+              style={{ borderColor: 'var(--ds-border)' }}
+            >
+              <span className="text-[12px] text-[var(--ds-fg-muted)]">Página {page}</span>
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={cursorStack.length === 0}
+                  onClick={goPrev}
+                  className="h-7 gap-1 text-[12px]"
+                >
+                  <ChevronLeft className="size-3.5" />
+                  Anterior
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!nextCursor}
+                  onClick={goNext}
+                  className="h-7 gap-1 text-[12px]"
+                >
+                  Siguiente
+                  <ChevronRight className="size-3.5" />
+                </Button>
               </div>
-            </>
-          )}
-        </CardContent>
-      </Card>
+            </div>
+          </>
+        )}
+      </div>
     </div>
   );
 }

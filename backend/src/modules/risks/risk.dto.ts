@@ -22,6 +22,9 @@ export const UpdateRiskDto = z.object({
   category: z.string().max(100).nullable().optional(),
   responsibleUserId: z.string().uuid().nullable().optional(),
   status: RiskStatusEnum.optional(),
+  // Optimistic locking: cliente envía version del recurso que tenía al cargar.
+  // Si no coincide con DB actual → 409. Si no se envía, skip check (compatibility).
+  expectedVersion: z.coerce.number().int().min(0).optional(),
 });
 
 export const RiskQueryDto = z.object({

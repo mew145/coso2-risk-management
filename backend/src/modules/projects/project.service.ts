@@ -1,6 +1,7 @@
 import { prisma } from '../../config/prisma.js';
 import { ProjectStatus } from '../../generated/prisma/client.js';
 import { AppError } from '../../shared/errors/appError.js';
+import { assertProjectAccess } from '../../shared/utils/access.js';
 import { projectRepository, type ProjectFilters } from './project.repository.js';
 import type { CreateProjectInput, UpdateProjectInput, AssignTeamInput } from './project.dto.js';
 
@@ -139,12 +140,25 @@ export class ProjectService {
     return projectRepository.findAll(filters, cursor, limit);
   }
 
-  async findById(id: string) {
+  async findById(id: string, userId?: string, role?: string) {
     const project = await projectRepository.findById(id);
     if (!project) {
       throw AppError.notFound('Proyecto no encontrado');
     }
+    // Tenancy check: SUPERVISOR/AUDITOR/CONSULTOR solo si asignados
+    if (userId && role) {
+      await assertProjectAccess(id, userId, role);
+    }
     return project;
+  }
+
+  async getProjectTeam(projectId: string, userId?: string, role?: string) {
+    if (userId && role) {
+      await assertProjectAccess(projectId, userId, role);
+    }
+    const team = await projectRepository.findTeamWithUsers(projectId);
+    if (!team) throw AppError.notFound('Proyecto no encontrado');
+    return team;
   }
 
   async deleteProject(id: string, userId: string, ipAddress?: string) {

@@ -1,6 +1,14 @@
 import { prisma } from '../../config/prisma.js';
 import { AppError } from '../../shared/errors/appError.js';
 import { RiskLevel } from '../../generated/prisma/client.js';
+import { cached, cacheKeys } from '../../shared/utils/cache.js';
+
+// TTLs (segundos). Dashboard cambia poco frecuentemente.
+const TTL_SUMMARY = 300;   // 5 min
+const TTL_RADAR = 600;     // 10 min (diagnósticos cambian raro)
+const TTL_HEATMAP = 300;   // 5 min
+const TTL_ACTIVITY = 60;   // 1 min (más volátil)
+const TTL_ALERTS = 120;    // 2 min
 
 type StoredComponentResult = {
   componentId: string;
@@ -30,6 +38,10 @@ export class DashboardService {
   }
 
   async getSummary(projectId: string) {
+    return cached(cacheKeys.dashboardSummary(projectId), TTL_SUMMARY, () => this._loadSummary(projectId));
+  }
+
+  private async _loadSummary(projectId: string) {
     const [project, instancesByStatus, risksByLevel, kris] = await Promise.all([
       this.requireProject(projectId),
       prisma.questionnaireInstance.groupBy({
@@ -92,6 +104,10 @@ export class DashboardService {
   }
 
   async getRadar(projectId: string) {
+    return cached(cacheKeys.dashboardRadar(projectId), TTL_RADAR, () => this._loadRadar(projectId));
+  }
+
+  private async _loadRadar(projectId: string) {
     await this.requireProject(projectId);
 
     const instances = await prisma.questionnaireInstance.findMany({
@@ -128,6 +144,10 @@ export class DashboardService {
   }
 
   async getHeatmap(projectId: string) {
+    return cached(cacheKeys.dashboardHeatmap(projectId), TTL_HEATMAP, () => this._loadHeatmap(projectId));
+  }
+
+  private async _loadHeatmap(projectId: string) {
     await this.requireProject(projectId);
 
     const risks = await prisma.risk.findMany({
@@ -169,6 +189,10 @@ export class DashboardService {
   }
 
   async getActivity(projectId: string) {
+    return cached(cacheKeys.dashboardActivity(projectId), TTL_ACTIVITY, () => this._loadActivity(projectId));
+  }
+
+  private async _loadActivity(projectId: string) {
     await this.requireProject(projectId);
 
     const [instanceIds, riskIds, kriIds] = await Promise.all([
@@ -218,6 +242,10 @@ export class DashboardService {
   }
 
   async getAlerts(projectId: string) {
+    return cached(cacheKeys.dashboardAlerts(projectId), TTL_ALERTS, () => this._loadAlerts(projectId));
+  }
+
+  private async _loadAlerts(projectId: string) {
     await this.requireProject(projectId);
 
     const [criticalRisks, krisWithHistory, observedInstances] = await Promise.all([

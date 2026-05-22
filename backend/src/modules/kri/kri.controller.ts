@@ -50,7 +50,8 @@ export class KRIController {
 
   async findById(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const kri = await kriService.findById(req.params.id as string);
+      const { userId, role } = getUser(req);
+      const kri = await kriService.findById(req.params.id as string, userId, role);
       res.json(successResponse(kri, 'KRI obtenido exitosamente'));
     } catch (err) {
       next(err);

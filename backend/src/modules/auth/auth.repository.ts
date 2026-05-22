@@ -2,7 +2,7 @@ import { prisma } from '../../config/prisma.js';
 
 export class AuthRepository {
   async findUserByEmail(email: string) {
-    return prisma.user.findUnique({ where: { email } });
+    return prisma.user.findUnique({ where: { email: email.toLowerCase().trim() } });
   }
 
   async findUserById(id: string) {

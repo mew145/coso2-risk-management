@@ -1,66 +1,133 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { FileText } from 'lucide-react';
+import { FileText, ArrowRight } from 'lucide-react';
 import { api } from '@lib/api';
-import { Button } from '@components/ui/button';
-import { Card, CardContent } from '@components/ui/card';
 import { LoadingSpinner } from '@components/shared/LoadingSpinner';
 import { ErrorMessage } from '@components/shared/ErrorMessage';
+import { PageHead } from '@components/ui/PageHead';
+import { KpiCard } from '@components/ui/KpiCard';
+import { Button } from '@components/ui/button';
 import type { ApiResponse, QuestionnaireTemplateSummary } from '../../types/index.js';
 
 export default function QuestionnairesPage() {
-  const [tp, setTp] = useState<QuestionnaireTemplateSummary[]>([]);
-  const [ld, setLd] = useState(true);
-  const [er, setEr] = useState<string | null>(null);
+  const [templates, setTemplates] = useState<QuestionnaireTemplateSummary[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     (async () => {
-      setLd(true); setEr(null);
+      setLoading(true);
+      setError(null);
       try {
         const { data } = await api.get<ApiResponse<QuestionnaireTemplateSummary[]>>('/questionnaires/templates');
-        if (data.success && data.data) setTp(data.data);
-      } catch { setEr('Error al cargar cuestionarios'); }
-      finally { setLd(false); }
+        if (data.success && data.data) setTemplates(data.data);
+      } catch {
+        setError('Error al cargar cuestionarios');
+      } finally {
+        setLoading(false);
+      }
     })();
   }, []);
 
+  const totalQuestions = templates.reduce((sum, t) => sum + t.stats.questions, 0);
+  const totalFactors = templates.reduce((sum, t) => sum + t.stats.factors, 0);
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-foreground">Cuestionarios</h1>
-          <p className="text-sm text-muted-foreground">Catalogo de formularios COSO II ({tp.length} disponibles)</p>
+      <PageHead
+        title="Cuestionarios COSO"
+        sub={`${templates.length} formulario${templates.length !== 1 ? 's' : ''} disponible${templates.length !== 1 ? 's' : ''}`}
+        actions={
+          <Link to="/questionnaires/instances">
+            <Button size="sm" className="bg-[var(--ds-primary)] text-white hover:opacity-90">
+              Ver Instancias
+              <ArrowRight className="size-4" />
+            </Button>
+          </Link>
+        }
+      />
+
+      {/* KPI cards */}
+      {!loading && templates.length > 0 && (
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          <KpiCard label="Formularios" value={templates.length} />
+          <KpiCard label="Preguntas totales" value={totalQuestions} />
+          <KpiCard label="Factores" value={totalFactors} />
+          <KpiCard
+            label="Componentes"
+            value={templates[0]?.stats.components ?? 0}
+            delta="Estándar COSO II"
+          />
         </div>
-        <Link to="/questionnaires/instances"><Button variant="outline">Ver Instancias</Button></Link>
-      </div>
-      {er && <ErrorMessage message={er} />}
-      {ld ? <div className="flex items-center justify-center py-12"><LoadingSpinner size="lg" /></div>
-        : tp.length === 0 ? <Card><CardContent className="py-12 text-center text-muted-foreground">No hay cuestionarios disponibles</CardContent></Card>
-        : <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {tp.map(t => (
-            <Link key={t.id} to={`/questionnaires/${t.formCode}`} className="block">
-              <Card className="h-full transition-colors hover:border-[#1B3A5C] dark:hover:border-[#E8A838]">
-                <CardContent className="p-6 space-y-3">
-                  <div className="flex items-start gap-3">
-                    <div className="rounded-lg bg-[#1B3A5C]/10 p-2 dark:bg-[#E8A838]/10">
-                      <FileText className="size-5 text-[#1B3A5C] dark:text-[#E8A838]" />
-                    </div>
-                    <div>
-                      <div className="text-xl font-bold text-[#1B3A5C] dark:text-[#E8A838]">{t.formCode}</div>
-                      <h3 className="mt-1 text-sm font-semibold leading-tight">{t.name}</h3>
-                    </div>
+      )}
+
+      {error && <ErrorMessage message={error} />}
+
+      {loading ? (
+        <div className="flex items-center justify-center py-12">
+          <LoadingSpinner size="lg" />
+        </div>
+      ) : templates.length === 0 ? (
+        <div
+          className="rounded-[var(--ds-radius-card,14px)] border bg-card py-12 text-center text-[13px] text-[var(--ds-fg-muted)]"
+          style={{ borderColor: 'var(--ds-border)' }}
+        >
+          No hay cuestionarios disponibles
+        </div>
+      ) : (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {templates.map((t) => (
+            <Link key={t.id} to={`/questionnaires/${t.formCode}`} className="block group">
+              <div
+                className="h-full rounded-[var(--ds-radius-card,14px)] border bg-card p-5 transition-all hover:shadow-md group-hover:border-[var(--ds-primary)]"
+                style={{ borderColor: 'var(--ds-border)', boxShadow: 'var(--ds-shadow-sm)' }}
+              >
+                <div className="flex items-start gap-3">
+                  <div
+                    className="rounded-lg p-2.5 shrink-0"
+                    style={{ background: 'rgb(27 58 92 / 0.08)' }}
+                  >
+                    <FileText className="size-5" style={{ color: 'var(--ds-primary)' }} />
                   </div>
-                  {t.description && <p className="text-xs text-muted-foreground line-clamp-2">{t.description}</p>}
-                  <div className="flex flex-wrap gap-1.5 pt-1">
-                    <span className="rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground">{t.stats.components} componentes</span>
-                    <span className="rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground">{t.stats.factors} factores</span>
-                    <span className="rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground">{t.stats.questions} preguntas</span>
+                  <div className="min-w-0">
+                    <div
+                      className="text-[20px] font-bold leading-none tracking-[-0.02em]"
+                      style={{ color: 'var(--ds-primary)' }}
+                    >
+                      {t.formCode}
+                    </div>
+                    <h3 className="mt-1 text-[13px] font-semibold leading-snug text-[var(--ds-fg)]">
+                      {t.name}
+                    </h3>
                   </div>
-                </CardContent>
-              </Card>
+                </div>
+
+                {t.description && (
+                  <p className="mt-3 text-[12.5px] leading-relaxed text-[var(--ds-fg-muted)] line-clamp-2">
+                    {t.description}
+                  </p>
+                )}
+
+                <div className="mt-4 flex flex-wrap gap-1.5">
+                  {[
+                    `${t.stats.components} componentes`,
+                    `${t.stats.factors} factores`,
+                    `${t.stats.questions} preguntas`,
+                  ].map((s) => (
+                    <span
+                      key={s}
+                      className="rounded-full px-2 py-0.5 text-[11.5px] font-medium"
+                      style={{ background: 'var(--ds-bg-sunken)', color: 'var(--ds-fg-muted)' }}
+                    >
+                      {s}
+                    </span>
+                  ))}
+                </div>
+              </div>
             </Link>
           ))}
-        </div>}
+        </div>
+      )}
     </div>
   );
 }

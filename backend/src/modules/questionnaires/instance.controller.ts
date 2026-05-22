@@ -7,6 +7,7 @@ import type {
   UpdateResponseInput,
   ChangeInstanceStatusInput,
   InstanceQueryInput,
+  UpdateInstanceDueDateInput,
 } from './instance.dto.js';
 import type { ApprovalStatus } from '../../generated/prisma/client.js';
 
@@ -43,7 +44,8 @@ export class InstanceController {
   async detail(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const id = req.params.id as string;
-      const instance = await instanceService.getInstanceDetail(id);
+      const { userId, role } = getUser(req);
+      const instance = await instanceService.getInstanceDetail(id, userId, role);
       res.json(successResponse(instance, 'Instancia obtenida exitosamente'));
     } catch (err) {
       next(err);
@@ -66,10 +68,48 @@ export class InstanceController {
   async changeStatus(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const id = req.params.id as string;
-      const { status } = req.body as ChangeInstanceStatusInput;
+      const { status, comment } = req.body as ChangeInstanceStatusInput;
       const { userId } = getUser(req);
-      const instance = await instanceService.changeInstanceStatus(id, status as ApprovalStatus, userId, getIp(req));
+      const instance = await instanceService.changeInstanceStatus(id, status as ApprovalStatus, userId, getIp(req), comment);
       res.json(successResponse(instance, 'Estado de la instancia actualizado exitosamente'));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async getTransitions(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const id = req.params.id as string;
+      const transitions = await instanceService.getTransitions(id);
+      res.json(successResponse(transitions, 'Historial de transiciones obtenido exitosamente'));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async remove(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const id = req.params.id as string;
+      const { userId } = getUser(req);
+      await instanceService.softDeleteInstance(id, userId, getIp(req));
+      res.json(successResponse(null, 'Instancia eliminada exitosamente'));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async updateDueDate(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const id = req.params.id as string;
+      const { dueDate } = req.body as UpdateInstanceDueDateInput;
+      const { userId } = getUser(req);
+      const updated = await instanceService.updateDueDate(
+        id,
+        dueDate ? new Date(dueDate) : null,
+        userId,
+        getIp(req),
+      );
+      res.json(successResponse(updated, 'Fecha de vencimiento actualizada exitosamente'));
     } catch (err) {
       next(err);
     }

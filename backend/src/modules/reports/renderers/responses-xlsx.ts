@@ -1,4 +1,8 @@
 import ExcelJS from 'exceljs';
+import {
+  XLSX_COLORS, styleHeaderRow, applyZebra, applyAnswerColor,
+  addBannerTitle, addMetadataBlock, addKpiCell, addFooter, formatDateEsBo,
+} from './xlsx-styles.js';
 
 interface Response {
   id: string;
@@ -48,14 +52,24 @@ export interface ResponsesXlsxInput {
   components: ComponentNode[];
 }
 
-const NAVY = 'FF1B3A5C';
+const STATUS_LABEL: Record<string, string> = {
+  EN_PROGRESO: 'En progreso',
+  PENDIENTE_REVISION: 'Pendiente de revisión',
+  APROBADO: 'Aprobado',
+  RECHAZADO: 'Rechazado',
+  BORRADOR: 'Borrador',
+};
 
 export async function renderResponsesXlsx(input: ResponsesXlsxInput): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Delta Consult';
+  wb.company = 'Delta Consult Ltda.';
+  wb.title = `Respuestas — ${input.questionnaireCode}`;
+  wb.subject = 'Auditoría COSO II';
+  wb.keywords = 'auditoría, COSO, respuestas, cuestionario';
   wb.created = new Date();
 
-  buildMetadataSheet(wb, input);
+  buildResumenSheet(wb, input);
   buildResponsesSheet(wb, input);
   buildSubChecksSheet(wb, input);
 
@@ -63,56 +77,67 @@ export async function renderResponsesXlsx(input: ResponsesXlsxInput): Promise<Bu
   return Buffer.from(arrayBuf as ArrayBuffer);
 }
 
-function buildMetadataSheet(wb: ExcelJS.Workbook, input: ResponsesXlsxInput): void {
-  const ws = wb.addWorksheet('Metadata', {
+function buildResumenSheet(wb: ExcelJS.Workbook, input: ResponsesXlsxInput): void {
+  const ws = wb.addWorksheet('Resumen', {
     properties: { defaultRowHeight: 18 },
+    views: [{ showGridLines: false }],
   });
   ws.columns = [
-    { width: 28 },
-    { width: 60 },
+    { width: 22 }, { width: 22 }, { width: 22 }, { width: 22 }, { width: 22 }, { width: 22 },
   ];
-  const rows: Array<[string, string]> = [
+
+  addBannerTitle(ws, 'Respuestas de Cuestionario', `${input.questionnaireCode} · ${input.questionnaireName}`, 6);
+
+  // Metadata
+  const metaStart = 6;
+  ws.getRow(5).height = 12;
+  const metaEnd = addMetadataBlock(ws, metaStart, [
     ['Cliente', input.clientName],
     ['Proyecto', input.projectName],
-    ['Cuestionario', `${input.questionnaireCode} — ${input.questionnaireName}`],
-    ['Auditor', input.auditorName],
-    ['Estado', input.status],
-    ['Creado', input.createdAt.toISOString()],
-    ['Actualizado', input.updatedAt.toISOString()],
-    ['Preguntas respondidas', `${input.progress.answered} de ${input.progress.total}`],
-    ['ID instancia', input.instanceId],
-  ];
-  for (const [label, value] of rows) {
-    const row = ws.addRow([label, value]);
-    row.getCell(1).font = { bold: true, color: { argb: NAVY } };
-  }
-  ws.getColumn(1).alignment = { vertical: 'middle' };
-  ws.getColumn(2).alignment = { vertical: 'middle', wrapText: true };
+    ['Auditor responsable', input.auditorName],
+    ['Estado', STATUS_LABEL[input.status] ?? input.status],
+    ['Fecha de creación', formatDateEsBo(input.createdAt)],
+    ['Última actualización', formatDateEsBo(input.updatedAt)],
+    ['ID de instancia', input.instanceId],
+  ]);
+
+  // KPIs row
+  ws.getRow(metaEnd + 1).height = 12;
+  const kpiRow = metaEnd + 2;
+  const total = input.progress.total;
+  const answered = input.progress.answered;
+  const pct = total > 0 ? Math.round((answered / total) * 100) : 0;
+  addKpiCell(ws, kpiRow, 1, 2, String(answered), 'Respondidas');
+  addKpiCell(ws, kpiRow, 3, 2, String(total - answered), 'Pendientes');
+  addKpiCell(ws, kpiRow, 5, 2, `${pct}%`, 'Avance');
+
+  // Footer
+  addFooter(ws, kpiRow + 2, `Confidencial · Delta Consult · Generado ${formatDateEsBo(new Date())}`, 6);
 }
 
 function buildResponsesSheet(wb: ExcelJS.Workbook, input: ResponsesXlsxInput): void {
   const ws = wb.addWorksheet('Respuestas', {
-    views: [{ state: 'frozen', ySplit: 1 }],
+    views: [{ state: 'frozen', ySplit: 1, showGridLines: false }],
   });
   ws.columns = [
-    { header: 'Componente', key: 'component', width: 28 },
-    { header: 'Factor Código', key: 'factorCode', width: 14 },
-    { header: 'Factor', key: 'factor', width: 40 },
-    { header: 'Pregunta', key: 'question', width: 70 },
-    { header: 'Respuesta', key: 'design', width: 12 },
-    { header: 'Compliance', key: 'compliance', width: 12 },
-    { header: 'Work Paper', key: 'workpaper', width: 20 },
-    { header: 'Ejecutado por', key: 'doneBy', width: 22 },
+    { header: 'COMPONENTE', key: 'component', width: 28 },
+    { header: 'CÓDIGO', key: 'factorCode', width: 14 },
+    { header: 'FACTOR', key: 'factor', width: 38 },
+    { header: 'PREGUNTA', key: 'question', width: 68 },
+    { header: 'RESPUESTA', key: 'design', width: 14 },
+    { header: 'CUMPLIMIENTO', key: 'compliance', width: 14 },
+    { header: 'WORK PAPER', key: 'workpaper', width: 20 },
+    { header: 'EJECUTADO POR', key: 'doneBy', width: 22 },
   ];
+  styleHeaderRow(ws.getRow(1));
 
-  styleHeader(ws.getRow(1));
-
+  const startRow = 2;
   for (const comp of input.components) {
     for (const factor of flattenFactors(comp.factors)) {
       for (const q of factor.questions) {
         ws.addRow({
           component: comp.name,
-          factorCode: factor.code ?? '',
+          factorCode: factor.code ?? '—',
           factor: factor.name,
           question: q.text,
           design: q.response?.designAnswer ?? '',
@@ -123,25 +148,31 @@ function buildResponsesSheet(wb: ExcelJS.Workbook, input: ResponsesXlsxInput): v
       }
     }
   }
+  const endRow = ws.lastRow?.number ?? startRow;
+  applyZebra(ws, startRow, endRow);
 
-  ws.eachRow({ includeEmpty: false }, (row, rowIdx) => {
-    if (rowIdx === 1) return;
-    row.alignment = { vertical: 'top', wrapText: true };
-  });
+  // Color condicional respuesta
+  for (let r = startRow; r <= endRow; r++) {
+    const cell = ws.getCell(r, 5);
+    applyAnswerColor(cell, String(cell.value ?? ''));
+    // Compliance numeric center align
+    ws.getCell(r, 6).alignment = { vertical: 'middle', horizontal: 'center' };
+  }
 }
 
 function buildSubChecksSheet(wb: ExcelJS.Workbook, input: ResponsesXlsxInput): void {
   const ws = wb.addWorksheet('Sub-checks', {
-    views: [{ state: 'frozen', ySplit: 1 }],
+    views: [{ state: 'frozen', ySplit: 1, showGridLines: false }],
   });
   ws.columns = [
-    { header: 'Componente', key: 'component', width: 28 },
-    { header: 'Pregunta', key: 'question', width: 60 },
-    { header: 'Sub-pregunta', key: 'sub', width: 60 },
-    { header: 'Cumple', key: 'checked', width: 10 },
+    { header: 'COMPONENTE', key: 'component', width: 28 },
+    { header: 'PREGUNTA PRINCIPAL', key: 'question', width: 58 },
+    { header: 'SUB-PREGUNTA', key: 'sub', width: 58 },
+    { header: 'CUMPLE', key: 'checked', width: 12 },
   ];
-  styleHeader(ws.getRow(1));
+  styleHeaderRow(ws.getRow(1));
 
+  const startRow = 2;
   for (const comp of input.components) {
     for (const factor of flattenFactors(comp.factors)) {
       for (const q of factor.questions) {
@@ -159,11 +190,14 @@ function buildSubChecksSheet(wb: ExcelJS.Workbook, input: ResponsesXlsxInput): v
       }
     }
   }
-
-  ws.eachRow({ includeEmpty: false }, (row, rowIdx) => {
-    if (rowIdx === 1) return;
-    row.alignment = { vertical: 'top', wrapText: true };
-  });
+  const endRow = ws.lastRow?.number ?? startRow;
+  applyZebra(ws, startRow, endRow);
+  for (let r = startRow; r <= endRow; r++) {
+    const cell = ws.getCell(r, 4);
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XLSX_COLORS.satBg } };
+    cell.font = { bold: true, color: { argb: XLSX_COLORS.satFg }, size: 10, name: 'Calibri' };
+    cell.alignment = { vertical: 'middle', horizontal: 'center' };
+  }
 }
 
 function flattenFactors(factors: FactorNode[]): FactorNode[] {
@@ -176,11 +210,4 @@ function flattenFactors(factors: FactorNode[]): FactorNode[] {
   }
   walk(factors);
   return out;
-}
-
-function styleHeader(row: ExcelJS.Row): void {
-  row.font = { bold: true, color: { argb: 'FFFFFFFF' } };
-  row.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: NAVY } };
-  row.alignment = { vertical: 'middle', horizontal: 'left' };
-  row.height = 22;
 }

@@ -1,5 +1,6 @@
 import { Redis } from 'ioredis';
 import { env } from './env.js';
+import { logger } from '../shared/utils/logger.js';
 
 let redisClient: Redis | null = null;
 
@@ -11,11 +12,11 @@ export function getRedisClient(): Redis {
     });
 
     redisClient.on('error', (err) => {
-      console.error('Redis error:', err.message);
+      logger.error('redis: error', { error: err.message });
     });
 
     redisClient.on('connect', () => {
-      console.log('✅ Redis conectado');
+      logger.info('redis: connected');
     });
   }
   return redisClient;
