@@ -11,6 +11,10 @@ import type {
   ResetPasswordRequestInput,
   ResetPasswordInput,
   ChangePasswordInput,
+  TotpVerifyInput,
+  InviteUserInput,
+  AcceptInviteInput,
+  VerifyEmailInput,
 } from './auth.dto.js';
 
 export class AuthController {
@@ -19,12 +23,12 @@ export class AuthController {
    */
   async login(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const { email, password } = req.body as LoginInput;
+      const { email, password, totpCode } = req.body as LoginInput;
       const sessionInfo = {
         ipAddress: req.ip,
         deviceInfo: req.headers['user-agent'] ?? undefined,
       };
-      const tokenPair = await authService.login(email, password, sessionInfo);
+      const tokenPair = await authService.login(email, password, sessionInfo, totpCode);
       res.json(successResponse(tokenPair, 'Inicio de sesión exitoso'));
     } catch (err) {
       next(err);
@@ -100,7 +104,8 @@ export class AuthController {
     try {
       const user = req.user!;
       const { currentPassword, newPassword } = req.body as ChangePasswordInput;
-      await authService.changePassword(user.userId, currentPassword, newPassword);
+      // Pasar sessionId actual para no auto-deslogear al usuario en este dispositivo
+      await authService.changePassword(user.userId, currentPassword, newPassword, user.sessionId);
       res.json(successResponse(null, 'Contraseña actualizada exitosamente'));
     } catch (err) {
       next(err);
@@ -126,7 +131,7 @@ export class AuthController {
   async revokeSession(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const user = req.user!;
-      const sessionId = req.params.id;
+      const sessionId = req.params.id as string;
       await authService.logout(user.userId, sessionId);
       res.json(successResponse(null, 'Sesión revocada exitosamente'));
     } catch (err) {
@@ -147,17 +152,118 @@ export class AuthController {
     }
   }
 
+  // ── TOTP ─────────────────────────────────────────────────────────────────
+
+  async totpSetup(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { userId } = req.user!;
+      const result = await authService.setupTotp(userId);
+      res.json(successResponse(result, 'Configuración TOTP iniciada'));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async totpEnable(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { userId } = req.user!;
+      const { code } = req.body as TotpVerifyInput;
+      const result = await authService.enableTotp(userId, code);
+      res.json(successResponse(result, 'Autenticación de dos factores habilitada exitosamente'));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async totpDisable(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { userId } = req.user!;
+      const { code } = req.body as TotpVerifyInput;
+      await authService.disableTotp(userId, code);
+      res.json(successResponse(null, 'Autenticación de dos factores deshabilitada'));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async totpRegenerateBackupCodes(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { userId } = req.user!;
+      const { code } = req.body as TotpVerifyInput;
+      const result = await authService.regenerateBackupCodes(userId, code);
+      res.json(successResponse(result, 'Códigos de recuperación regenerados'));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async totpBackupCodesStatus(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { userId } = req.user!;
+      const status = await authService.getBackupCodesStatus(userId);
+      res.json(successResponse(status, 'Estado de códigos de recuperación'));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  // ── Invitation ────────────────────────────────────────────────────────────
+
+  async inviteUser(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const dto = req.body as InviteUserInput;
+      const { userId: inviterId } = req.user!;
+      const ipAddress = Array.isArray(req.ip) ? req.ip[0] : req.ip;
+      await authService.inviteUser(dto, inviterId, ipAddress);
+      res.status(201).json(successResponse(null, 'Invitación enviada exitosamente'));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async acceptInvite(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { token, newPassword } = req.body as AcceptInviteInput;
+      await authService.acceptInvite(token, newPassword);
+      res.json(successResponse(null, 'Cuenta activada exitosamente. Ya puedes iniciar sesión'));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  // ── Email Verification ────────────────────────────────────────────────────
+
+  async verifyEmail(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { token } = req.body as VerifyEmailInput;
+      await authService.verifyEmail(token);
+      res.json(successResponse(null, 'Correo electrónico verificado exitosamente'));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async resendVerification(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { userId } = req.user!;
+      await authService.sendEmailVerification(userId);
+      res.json(successResponse(null, 'Correo de verificación enviado'));
+    } catch (err) {
+      next(err);
+    }
+  }
+
   /**
    * OAuth callback handler — shared by Google, Microsoft, LinkedIn.
    * The passport strategy puts the TokenPair in req.user.
    */
   handleOAuthCallback(req: Request, res: Response): void {
     const tokenPair = req.user as unknown as { accessToken: string; refreshToken: string };
-    // Redirect to frontend with tokens as query params
-    const redirectUrl = new URL('/auth/oauth/callback', env.FRONTEND_URL);
-    redirectUrl.searchParams.set('accessToken', tokenPair.accessToken);
-    redirectUrl.searchParams.set('refreshToken', tokenPair.refreshToken);
-    res.redirect(redirectUrl.toString());
+    // Use URL fragment (#) so tokens are never sent to servers, never logged by proxies,
+    // and don't appear in server access logs or referrer headers.
+    const base = new URL('/auth/oauth/callback', env.FRONTEND_URL);
+    base.hash = `accessToken=${encodeURIComponent(tokenPair.accessToken)}&refreshToken=${encodeURIComponent(tokenPair.refreshToken)}`;
+    res.redirect(base.toString());
   }
 }
 

@@ -1,11 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
-import { Navigate, useSearchParams } from 'react-router-dom';
+import { Navigate } from 'react-router-dom';
 import { useAuthStore } from '@stores/authStore';
 import { api } from '@lib/api';
 import { LoadingSpinner } from '@components/shared/LoadingSpinner';
 
+function parseHashTokens(): { accessToken: string | null; refreshToken: string | null; error: string | null } {
+  const hash = window.location.hash.slice(1); // strip leading '#'
+  const params = new URLSearchParams(hash);
+  return {
+    accessToken: params.get('accessToken'),
+    refreshToken: params.get('refreshToken'),
+    error: params.get('error'),
+  };
+}
+
 export default function OAuthCallbackPage() {
-  const [searchParams] = useSearchParams();
   const { setTokens, setUser, isAuthenticated } = useAuthStore();
   const [error, setError] = useState<string | null>(null);
   const processed = useRef(false);
@@ -14,13 +23,23 @@ export default function OAuthCallbackPage() {
     if (processed.current) return;
     processed.current = true;
 
-    const accessToken = searchParams.get('accessToken');
-    const refreshToken = searchParams.get('refreshToken');
+    const { accessToken, refreshToken, error: errorParam } = parseHashTokens();
+
+    // Also check query params for error fallback from backend redirects
+    const searchError = new URLSearchParams(window.location.search).get('error');
+
+    if (errorParam || searchError) {
+      setError(decodeURIComponent(errorParam ?? searchError ?? 'Error de autenticación'));
+      return;
+    }
 
     if (!accessToken || !refreshToken) {
       setError('No se recibieron los tokens de autenticación');
       return;
     }
+
+    // Clear hash from URL immediately so tokens don't linger in browser history
+    history.replaceState(null, '', window.location.pathname + window.location.search);
 
     setTokens(accessToken, refreshToken);
 
@@ -32,7 +51,7 @@ export default function OAuthCallbackPage() {
       .catch(() => {
         setError('Error al obtener la información del usuario');
       });
-  }, [searchParams, setTokens, setUser]);
+  }, [setTokens, setUser]);
 
   if (error) {
     return (

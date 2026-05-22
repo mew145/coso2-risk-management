@@ -8,6 +8,7 @@ export interface OAuthProfile {
   providerAccountId: string;
   email: string;
   displayName?: string;
+  avatarUrl?: string;
 }
 
 /**
@@ -52,6 +53,22 @@ export async function handleOAuthLogin(
         provider: profile.provider,
         providerAccountId: profile.providerAccountId,
       },
+    });
+  }
+
+  // Set avatar from OAuth provider if user has none
+  if (profile.avatarUrl && !user.avatarUrl) {
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { avatarUrl: profile.avatarUrl },
+    });
+  }
+
+  // OAuth provider already verified the email, mark it as verified
+  if (!user.emailVerified) {
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { emailVerified: new Date() },
     });
   }
 

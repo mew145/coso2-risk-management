@@ -1,0 +1,155 @@
+name: CI
+
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  # ── Backend ──────────────────────────────────────────────────────────────────
+  backend:
+    name: Backend — typecheck & audit
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: backend/pnpm-lock.yaml
+
+      - name: Install pnpm
+        run: npm i -g pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Typecheck
+        run: npx tsc --noEmit
+
+      - name: Audit dependencies (high/critical only)
+        run: pnpm audit --audit-level=high
+        continue-on-error: false
+
+  # ── Frontend ─────────────────────────────────────────────────────────────────
+  frontend:
+    name: Frontend — typecheck & audit
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install pnpm
+        run: npm i -g pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: npx tsc --noEmit
+
+      - name: Audit dependencies (high/critical only)
+        run: pnpm audit --audit-level=high
+        continue-on-error: false
+
+  # ── Secrets scan (BLOQUEANTE: PR rojo si encuentra secretos) ────────────────
+  secrets:
+    name: Secrets scan
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # full history for trufflehog
+
+      # Capa 1: TruffleHog scan diferencial PR (verificados = bloqueante)
+      - name: TruffleHog — scan for leaked secrets
+        uses: trufflesecurity/trufflehog@main
+        with:
+          path: ./
+          base: ${{ github.event.repository.default_branch }}
+          head: HEAD
+          extra_args: --only-verified --fail
+
+      # Capa 2: bloquear si alguien commitea .env / archivos sensibles
+      - name: Block sensitive files in commit
+        run: |
+          set -e
+          forbidden=(
+            "backend/.env"
+            "frontend/.env"
+            ".env"
+            ".env.local"
+            ".env.production"
+          )
+          fail=0
+          for f in "${forbidden[@]}"; do
+            if git ls-files --error-unmatch "$f" >/dev/null 2>&1; then
+              echo "❌ Archivo prohibido en repo: $f"
+              fail=1
+            fi
+          done
+          if [ "$fail" -eq 1 ]; then
+            echo ""
+            echo "Estos archivos contienen secretos y NO deben commitearse."
+            echo "Para retirarlos del repo: git rm --cached <archivo>"
+            exit 1
+          fi
+          echo "✓ Sin archivos sensibles commiteados"
+
+      # Capa 3: detectar patrones obvios de secrets hardcoded en src/
+      - name: Grep hardcoded secrets patterns
+        run: |
+          set -e
+          patterns=(
+            'GOCSPX-[A-Za-z0-9_-]+'         # Google OAuth client secret
+            'sk_live_[A-Za-z0-9]+'          # Stripe live key
+            'sk_test_[A-Za-z0-9]+'          # Stripe test key
+            'AKIA[A-Z0-9]{16}'              # AWS access key
+            'ghp_[A-Za-z0-9]{36}'           # GitHub personal token
+            'eyJ[A-Za-z0-9_-]{20,}\.eyJ'   # JWT-like (en código source es sospechoso)
+          )
+          found=0
+          for p in "${patterns[@]}"; do
+            matches=$(grep -rE "$p" --include='*.ts' --include='*.tsx' --include='*.js' --include='*.json' \
+              --exclude-dir=node_modules --exclude-dir=dist --exclude-dir=.git \
+              backend/src frontend/src 2>/dev/null || true)
+            if [ -n "$matches" ]; then
+              echo "❌ Patrón sospechoso encontrado: $p"
+              echo "$matches"
+              found=1
+            fi
+          done
+          if [ "$found" -eq 1 ]; then exit 1; fi
+          echo "✓ Sin patrones de secretos hardcoded"
+
+  # ── Dependency review (PRs to main only) ─────────────────────────────────────
+  dep-review:
+    name: Dependency review
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: high

@@ -43,3 +43,9 @@ backups/
 # Temporary files
 *.tmp
 *.swp
+
+# Scratch artifacts
+.pdf_extracted.txt
+canonical-structure.json
+__pycache__/
+pixel-agents/

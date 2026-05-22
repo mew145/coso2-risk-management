@@ -7,10 +7,13 @@ export function validate(schema: ZodSchema) {
     const result = schema.safeParse(req.body);
 
     if (!result.success) {
-      const errors = result.error.errors.map((e) => ({
-        field: e.path.join('.'),
-        code: e.code,
-        message: e.message,
+      // Zod v4 uses .issues, Zod v3 uses .errors — handle both
+      const rawIssues = (result.error as unknown as { issues?: unknown[]; errors?: unknown[] });
+      const issues = rawIssues?.issues ?? rawIssues?.errors ?? [];
+      const errors = (issues as Array<{ path: (string | number)[]; code: string; message: string }>).map((e) => ({
+        field: Array.isArray(e.path) ? e.path.join('.') : '',
+        code: e.code ?? 'VALIDATION_ERROR',
+        message: e.message ?? 'Campo inválido',
       }));
       return next(
         Object.assign(AppError.badRequest('Datos de entrada inválidos', 'VALIDATION_ERROR'), {
@@ -20,6 +23,30 @@ export function validate(schema: ZodSchema) {
     }
 
     req.body = result.data;
+    next();
+  };
+}
+
+export function validateQuery(schema: ZodSchema) {
+  return (req: Request, _res: Response, next: NextFunction): void => {
+    const result = schema.safeParse(req.query);
+
+    if (!result.success) {
+      const rawIssues = (result.error as unknown as { issues?: unknown[]; errors?: unknown[] });
+      const issues = rawIssues?.issues ?? rawIssues?.errors ?? [];
+      const errors = (issues as Array<{ path: (string | number)[]; code: string; message: string }>).map((e) => ({
+        field: Array.isArray(e.path) ? e.path.join('.') : '',
+        code: e.code ?? 'VALIDATION_ERROR',
+        message: e.message ?? 'Parámetro inválido',
+      }));
+      return next(
+        Object.assign(AppError.badRequest('Parámetros de consulta inválidos', 'VALIDATION_ERROR'), {
+          errors,
+        }),
+      );
+    }
+
+    Object.defineProperty(req, 'query', { value: result.data, writable: true, configurable: true });
     next();
   };
 }

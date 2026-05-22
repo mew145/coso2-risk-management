@@ -23,6 +23,38 @@ Plan de implementación incremental para el Sistema Experto de Auditoría COSO I
 - **Los procesos se reutilizan por comando+directorio.** Si se relanza el mismo comando, la herramienta devuelve el terminal anterior con output viejo. Siempre hacer `stop` al terminal anterior antes de relanzar, o usar `isReused: false` verificando el output con cuidado.
 - **No confiar en el output de un proceso reutilizado** para determinar si el último intento tuvo éxito o falló.
 
+### Scripts de shell (.sh) en Windows
+- **Los archivos `.sh` editados en Windows pueden tener finales de línea CRLF**, que Alpine Linux no entiende y causan bucles o errores silenciosos en el `entrypoint.sh`. El `Dockerfile` ya incluye `sed -i 's/\r$//' entrypoint.sh` para corregirlo automáticamente, y `.gitattributes` fuerza LF. No editar archivos `.sh` con editores que no respeten LF.
+
+### Zod v4 — validación de errores
+- **En Zod v4 el array de errores se llama `.issues`, NO `.errors`.** El `validation.middleware.ts` ya maneja ambos para compatibilidad. Al agregar nuevos middlewares o handlers de validación, usar siempre `.issues` (o verificar ambos). Nunca asumir que `.errors` existe en Zod v4.
+- **Sincronizar schemas entre frontend y backend**: si el backend valida con Zod y el frontend también, asegurarse de que las reglas sean idénticas para evitar que el backend rechace datos que el frontend ya aprobó.
+
+### Autenticación — token en headers
+- **Al hacer llamadas a `/users/me` u otros endpoints protegidos justo después del login**, pasar el token explícitamente en el header de esa llamada. No asumir que el interceptor de Axios ya tiene el token disponible en ese instante exacto (puede haber una condición de carrera si el store de Zustand aún no actualizó el estado).
+
+### Estrategia de releases (GitFlow adaptado)
+- **En cada tarea de checkpoint**, crear una rama `release/vX.X` desde `develop`, mergearla a `main` con un tag de versión, y luego mergear también de vuelta a `develop`.
+- Flujo por checkpoint:
+  ```
+  develop → release/vX.X → main (tag vX.X) → merge back to develop
+  ```
+- Ejemplo para el checkpoint de tareas 8-9:
+  ```bash
+  git checkout develop && git pull origin develop
+  git checkout -b release/v0.2
+  git push -u origin release/v0.2
+  # PR: release/v0.2 → main, mergear y crear tag v0.2
+  # PR: release/v0.2 → develop, mergear
+  ```
+- `main` siempre debe tener un tag que identifique qué checkpoint representa.
+
+### Archivos nuevos en volúmenes Docker (Windows)
+- **`fsWrite` puede fallar silenciosamente al crear archivos nuevos** en directorios montados como volúmenes Docker en Windows. El archivo se crea pero queda con 0 bytes en disco. Siempre verificar con `powershell -Command "(Get-Item 'ruta').Length"` después de crear un archivo nuevo.
+- **Si `fsWrite` no persiste**, la solución es: 1) Crear un script `.sh` con un heredoc que escriba el contenido, 2) Ejecutar el script dentro del contenedor con `docker compose exec <servicio> sh /app/ruta/_fix.sh`, 3) Eliminar el script temporal.
+- **Alternativa**: usar `docker compose up -d --build` para reconstruir la imagen, que copia los archivos con `COPY . .` del Dockerfile. Pero esto es más lento.
+- **Los archivos que ya existían antes de levantar Docker se sincronizan bien.** El problema es solo con archivos nuevos creados después de que el contenedor está corriendo.
+
 ### General
 - **Ante un error que se repite 2 veces seguidas**, detenerse y replantear el enfoque en lugar de reintentar lo mismo.
 - **El shell de `executePwsh` queda atascado en el directorio del último comando.** Usar siempre el parámetro `cwd` explícitamente, nunca `cd`.
@@ -416,8 +448,8 @@ Plan de implementación incremental para el Sistema Experto de Auditoría COSO I
     - _Requisitos: 2.4, 2.5, 2.6, 2.7, 3.10_
 
 
-- [ ] 9. Módulo de Gestión de Usuarios (backend + frontend)
-  - [ ] 9.1 Implementar servicio, repositorio y controlador de usuarios
+- [x] 9. Módulo de Gestión de Usuarios (backend + frontend)
+  - [x] 9.1 Implementar servicio, repositorio y controlador de usuarios
     - Crear `backend/src/modules/users/user.service.ts` con métodos: create, update, deactivate (soft delete + revocar tokens), findById, findAll (paginación cursor), updateRole, updateProfile
     - Crear `backend/src/modules/users/user.repository.ts` con queries Prisma, filtros por rol/estado/nombre, paginación con cursor
     - Crear `backend/src/modules/users/user.dto.ts` con esquemas Zod: CreateUserDto (nombre, email, rol, estado), UpdateUserDto, UpdateProfileDto, UpdateRoleDto
@@ -438,7 +470,7 @@ Plan de implementación incremental para el Sistema Experto de Auditoría COSO I
     - Test: paginación con cursor retorna máximo 25 registros
     - _Requisitos: 3.3, 3.6, 3.7, 3.9, 15.9_
 
-  - [ ] 9.3 Implementar panel de administración de usuarios en el frontend
+  - [x] 9.3 Implementar panel de administración de usuarios en el frontend
     - Crear `frontend/src/pages/admin/UsersPage.tsx` con tabla paginada de usuarios (DataTable con shadcn/ui)
     - Columnas: nombre, email, rol, estado (activo/inactivo), fecha de creación, acciones
     - Implementar diálogo modal para crear nuevo usuario (formulario con nombre, email, rol, tipo de autenticación)
@@ -465,8 +497,8 @@ Plan de implementación incremental para el Sistema Experto de Auditoría COSO I
   - Crear PR en GitHub: `feature/auth-users` → `develop`, fusionar
 
 
-- [ ] 11. Módulo de Empresas Cliente y Proyectos de Auditoría (backend + frontend)
-  - [ ] 11.1 Implementar servicio, repositorio y controlador de empresas cliente
+- [x] 11. Módulo de Empresas Cliente y Proyectos de Auditoría (backend + frontend)
+  - [x] 11.1 Implementar servicio, repositorio y controlador de empresas cliente
     - Crear `backend/src/modules/projects/client.service.ts` con métodos: createClient, updateClient, deleteClient (impedir si tiene proyectos asociados), findClients (paginación cursor, máx 25 por página)
     - Crear `backend/src/modules/projects/client.repository.ts` con queries Prisma
     - Crear `backend/src/modules/projects/client.dto.ts` con esquemas Zod: CreateClientDto (razón social, NIT, dirección, sector, contacto, teléfono, email), UpdateClientDto
@@ -474,7 +506,7 @@ Plan de implementación incremental para el Sistema Experto de Auditoría COSO I
     - Montar rutas bajo `/api/v1/clients`
     - _Requisitos: 4.1, 4.5, 4.6_
 
-  - [ ] 11.2 Implementar servicio, repositorio y controlador de proyectos de auditoría
+  - [x] 11.2 Implementar servicio, repositorio y controlador de proyectos de auditoría
     - Crear `backend/src/modules/projects/project.service.ts` con métodos: createProject, updateProject, changeProjectStatus, assignTeam, findProjects (paginación cursor)
     - Implementar máquina de estados para transiciones de proyecto: PLANIFICACION → EN_PROGRESO → EN_REVISION → APROBADO → CERRADO
     - Registrar cada transición de estado en la Pista de Auditoría (fecha, hora, usuario)
@@ -490,7 +522,7 @@ Plan de implementación incremental para el Sistema Experto de Auditoría COSO I
     - Test: asignar equipo vincula auditores y supervisor al proyecto
     - _Requisitos: 4.3, 4.4, 4.5, 4.6, 15.9_
 
-  - [ ] 11.4 Implementar páginas de empresas cliente y proyectos en el frontend
+  - [x] 11.4 Implementar páginas de empresas cliente y proyectos en el frontend
     - Crear `frontend/src/pages/clients/ClientsPage.tsx` con tabla paginada de empresas cliente
     - Implementar formulario modal para crear/editar empresa (razón social, NIT, dirección, sector, contacto, teléfono, email)
     - Crear `frontend/src/pages/projects/ProjectsPage.tsx` con tabla paginada de proyectos de auditoría

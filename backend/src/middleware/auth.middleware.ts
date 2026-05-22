@@ -11,9 +11,8 @@ export interface JwtPayload {
 
 declare global {
   namespace Express {
-    interface Request {
-      user?: JwtPayload;
-    }
+    // Augment passport's User to match our JWT payload shape.
+    interface User extends JwtPayload {}
   }
 }
 

@@ -1,8 +1,25 @@
 import { z } from 'zod';
 
+// Helper: email con trim + lowercase (consistente con backend, evita duplicados case)
+export const emailField = (msg = 'Correo electrónico inválido') =>
+  z.string().trim().toLowerCase().email(msg).max(254);
+
+// NIT Bolivia: 7-12 dígitos numéricos
+export const nitField = z
+  .string()
+  .trim()
+  .regex(/^\d{7,12}$/, 'NIT debe contener 7 a 12 dígitos numéricos');
+
+// Teléfono Bolivia/internacional
+export const phoneField = z
+  .string()
+  .trim()
+  .max(20)
+  .regex(/^[\d\s+\-()]+$/, 'Teléfono inválido');
+
 export const loginSchema = z.object({
-  email: z.string().email('Correo electrónico inválido'),
-  password: z.string().min(1, 'La contraseña es requerida'),
+  email: emailField(),
+  password: z.string().min(1, 'La contraseña es requerida').max(128),
 });
 
 export const passwordSchema = z

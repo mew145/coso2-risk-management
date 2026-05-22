@@ -2,13 +2,14 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { User } from '../types/index.js';
 import { api } from '../lib/api.js';
+import { connectSocket, disconnectSocket } from '../lib/socket.js';
 
 interface AuthState {
   user: User | null;
   accessToken: string | null;
   refreshToken: string | null;
   isAuthenticated: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string, totpCode?: string) => Promise<void>;
   logout: () => Promise<void>;
   refreshSession: () => Promise<void>;
   setTokens: (accessToken: string, refreshToken: string) => void;
@@ -38,13 +39,23 @@ export const useAuthStore = create<AuthState>()(
         set({ user: null, accessToken: null, refreshToken: null, isAuthenticated: false });
       },
 
-      login: async (email, password) => {
-        const { data } = await api.post('/auth/login', { email, password });
+      login: async (email, password, totpCode) => {
+        const payload: { email: string; password: string; totpCode?: string } = { email, password };
+        if (totpCode) payload.totpCode = totpCode;
+        const { data } = await api.post('/auth/login', payload);
         const { accessToken, refreshToken } = data.data;
         get().setTokens(accessToken, refreshToken);
 
-        const meRes = await api.get('/users/me');
-        set({ user: meRes.data.data });
+        try {
+          const meRes = await api.get('/users/me', {
+            headers: { Authorization: `Bearer ${accessToken}` },
+          });
+          set({ user: meRes.data.data });
+        } catch {
+          // If fetching user profile fails, still authenticated but user data missing
+        }
+
+        connectSocket();
       },
 
       refreshSession: async () => {
@@ -60,6 +71,7 @@ export const useAuthStore = create<AuthState>()(
         try {
           await api.post('/auth/logout');
         } finally {
+          disconnectSocket();
           get().clearAuth();
         }
       },
