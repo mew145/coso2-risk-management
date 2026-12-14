@@ -37,9 +37,26 @@ export default defineConfig({
   expect: { timeout: 5_000 },
   timeout: 60_000,
   projects: [
+    // 1. Setup: login una vez → guarda storageState
+    {
+      name: 'setup',
+      testMatch: /auth\.setup\.ts/,
+    },
+    // 2. Tests de autenticación (login/logout) — SIN storageState (lo testean ellos)
+    {
+      name: 'auth',
+      testMatch: /01-auth\.spec\.ts/,
+      use: { ...devices['Desktop Chrome'] },
+    },
+    // 3. Resto de tests — reusan sesión (sin re-login por test → sin 429)
     {
       name: 'chromium',
-      use: { ...devices['Desktop Chrome'] },
+      testIgnore: /01-auth\.spec\.ts/,
+      dependencies: ['setup'],
+      use: {
+        ...devices['Desktop Chrome'],
+        storageState: 'playwright/.auth/admin.json',
+      },
     },
   ],
 });

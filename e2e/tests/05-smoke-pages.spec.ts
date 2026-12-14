@@ -35,9 +35,9 @@ test.describe('Smoke: páginas principales cargan', () => {
 
   test('páginas legales públicas (sin auth)', async ({ page }) => {
     await page.goto('/legal/privacy');
-    await expect(page.getByRole('heading', { name: /privacidad/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /privacidad/i }).first()).toBeVisible();
 
     await page.goto('/legal/terms');
-    await expect(page.getByRole('heading', { name: /términos/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /términos/i }).first()).toBeVisible();
   });
 });

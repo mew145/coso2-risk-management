@@ -34,6 +34,8 @@ test.describe('RBAC y IDOR', () => {
   });
 
   test('rate limit login: 6 fallos en <1min → 429', async ({ request }) => {
+    // Se salta cuando el backend corre con DISABLE_RATE_LIMIT=true (suite determinista).
+    test.skip(process.env.DISABLE_RATE_LIMIT === 'true', 'Rate limit desactivado en este entorno');
     test.slow();
     const responses: number[] = [];
     for (let i = 0; i < 7; i++) {
