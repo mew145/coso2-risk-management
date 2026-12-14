@@ -223,33 +223,101 @@ Project
 | projects | `/api/v1/projects` | ✅ | CRUD + asignación equipo |
 | questionnaires (templates) | `/api/v1/questionnaires` | ✅ | Árbol Component→Factor→Question |
 | questionnaires (instances) | `/api/v1/questionnaires/instances` | ✅ | Fase 2 completa: respuestas + estados |
-| expert | `/api/v1/expert` | ✅ | Motor difuso Mamdani: `POST /instances/:id/diagnose`, `GET /instances/:id/diagnosis` |
-| stats | `/api/v1/stats` | ✅ | Dashboard counts |
+| expert | `/api/v1/expert` | ✅ | Motor dual: Mamdani (difuso) + **CGR oficial**. `POST /instances/:id/diagnose` calcula ambos; `GET /instances/:id/diagnosis` |
+| stats / dashboard | `/api/v1/stats`, `/api/v1/dashboard` | ✅ | Counts + dashboard ejecutivo (incl. `GET /dashboard/cgr`) |
+| risks | `/api/v1/risks` | ✅ | CRUD + matriz P×I + mitigación + optimistic locking (`expectedVersion`→409) + `nature` (CGR) |
+| kri | `/api/v1/kri` | ✅ | KRI + historial + semáforo |
+| reports | `/api/v1/reports` | ✅ | PDF/XLSX. CGR: `cgr-executive.pdf`, `cgr-analytical.pdf`, `planilla-disenio.xlsx`, `planilla-funcionamiento.xlsx` |
+| deficiencies | `/api/v1/deficiencies` | ✅ | **CGR** ControlDeficiency (4 atributos) + auto-populate + optimistic locking |
+| sampling | `/api/v1/sampling` | ✅ | **CGR** procedimientos de muestreo (§6.3) + optimistic locking |
+| objectives | `/api/v1/objectives` | ✅ | **ERM** (comp 2) objetivos por proyecto + categoría + `toleranceThreshold` (1-25) + opt-locking. UI: tab en ProjectDetail |
+| risk-events | `/api/v1/risk-events` | ✅ | **ERM** (comp 3) eventos AMENAZA/OPORTUNIDAD ligados a objetivo; AUDITOR documenta; opt-locking. UI: tab en ProjectDetail |
+| appetite | `/api/v1/appetite` | ✅ | **ERM** (comp 1) apetito por Client+categoría + `maxExposureScore` (1-25). `GET /:clientId/comparison` (informativo). UI: tab en ClientDetail |
 
-### Motor experto (Fuzzy)
+### Encuadre arquitectónico — dos marcos en paralelo
 
-Vive en [backend/src/modules/expert/](backend/src/modules/expert/). Pipeline:
+El sistema mantiene **dos marcos COSO desacoplados**:
 
-1. **Question score (0-1):** `NA`/null → null (ignorada); `NO` → 0; `SI` → `complianceScore/5`.
-2. **Factor score:** promedio ponderado de hijos (questions o sub-factores) por `optimalScore`.
-3. **Component score:** agregación ponderada por `influence`.
-4. **Fuzzificación:** funciones triangulares con centros Deficiente=0.15, Aceptable=0.5, Satisfactorio=0.85.
-5. **Inferencia Mamdani:** min (AND) → max (agregación) → **defuzzificación por centroide**.
-6. **Persistencia:** `ExpertDiagnosis` (se borra la previa del mismo `instanceId` y se crea una nueva; se deja `AuditLog`).
+1. **Núcleo Control Interno (CGR / G-CE-018 v2, 5 componentes)** — cumplimiento normativo Ley 1178/SAFCO. **INTANGIBLE**: cuestionarios F-6209..F-6213, motor difuso/Mamdani, `cgr-engine` y diagnósticos no se alteran.
+2. **Capa ERM de gestión (COSO ERM 2004, 8 componentes)** — buena práctica internacional, **aditiva** y sin cuestionario ni scoring difuso. Mapeo: comp 2 `Objective` · comp 3 `RiskEvent` · comp 4 inherente/residual en `Risk` · comp 5 `responseStrategy` · comp 1 `RiskAppetite`; comp 6/7/8 reusan MitigationPlan / Notification+AuditLog / KRI+portafolio.
 
-Utilidades puras en [backend/src/modules/expert/fuzzy.utils.ts](backend/src/modules/expert/fuzzy.utils.ts) — testeables aisladamente.
+**Reglas clave de la capa ERM** (no romper):
+- **`Risk.probability`/`impact` NUNCA se renombran** — son la evaluación inherente vigente que leen dashboard/matriz/cgr. ERM agregó columnas **nullable**: `inherentProbability/Impact` (backfill = P×I), `residualProbability/Impact`, `residualLevel`, `responseStrategy`, `objectiveId`, `riskEventId`.
+- **`createRisk` setea `inherent* = P×I`** al crear (ningún riesgo queda con inherent* null). La línea base inherente es **inmutable**: editar P×I NO la re-sincroniza; se actualiza a demanda con `POST /risks/:id/rebaseline-inherent` (RBAC ADMIN/GERENTE, AuditLog, opt-locking).
+- **`residualLevel`** se deriva con el mismo `computeRiskLevel` (umbrales ≥20/≥12/≥6).
+- **Comparación exposición vs apetito** centralizada en `appetite.comparison.computeAppetiteComparison` (función pura, reusada por `/risks/:id/exposure`, `/dashboard/:pid/erm-portfolio` y `/appetite/:clientId/comparison`). Regla: escala **1-25 vs 1-25 por MÁXIMO** (`maxResidualScore` vs `maxExposureScore` → `withinAppetite`), **nunca suma cruda**; `countOverTolerance` es complementario. La vista por cliente es informativa (solo proyectos activos `status≠CERRADO`, rollup por máx, bandera `solapamiento` de periodos).
+- Sidebar: **un solo item "ERM"** → `/erm` (overview de portafolio). Objetivos/Eventos = tabs en ProjectDetail; Apetito = tab en ClientDetail.
+
+### Motor experto (Fuzzy) — v3 `v3-gce018`
+
+Vive en [backend/src/modules/expert/](backend/src/modules/expert/). **El experto es el documento G/CE-018 v2** (cuestionarios F-6209..F-6213). Detalle, citas y reglas retiradas: [docs/BASE_CONOCIMIENTO_GCE018.md](docs/BASE_CONOCIMIENTO_GCE018.md).
+
+- **Cuestionarios v2:** 742 controles 0/1, en [prisma/canonical-structure-v2.json](backend/prisma/canonical-structure-v2.json).
+  - Validar: `npx tsx scripts/validate-canonical-v2.ts`.
+  - Cargar sin borrar datos: `npx tsx scripts/load-catalog-v2.ts`.
+  - `QuestionnaireTemplate.escala`: `BINARIA` (v2, umbral 1) | `ESCALA_0_5` (CE/18 anterior, renombrado `<code>-CE18`, inactivo).
+  - Cada instancia = un formulario = un componente CGR. Los grupos son un árbol de `Factor`; los títulos van en `MainQuestion.seccion`.
+- **CPO con FC por nivel** (cuadros resumen de la guía): hoja = VR/VO; padre = promedio de los CPO de sus hijos con VO > 0. Se aplica en `gce018-pipeline.ts` y en `cgr-engine.ts` (este recibe el árbol con `parentId`).
+- **Reglas:** solo Tabla Nº 4 (GCE-T4-*, GCE-PCI-01..03).
+  - Retiradas por contradecir la guía: GCE-AC-*, GCE-PCI-04/05/06 (p. 53 y p. 81).
+  - Ningún ajuste post-hoc del nivel.
+- **Base de conocimiento:** `FuzzyRule` (`code`, `source`, `scope`, `componentId` null = genérica) y `RecommendationRule` (`source`). Sincronizar sin borrar datos con `npx tsx scripts/sync-gce018.ts`.
+- **Memoria de trabajo** ([engine/working-memory.ts](backend/src/modules/expert/engine/working-memory.ts)): foto en `ExpertDiagnosis.workingMemory`.
+- **Políticas** (ISA 230 ¶15-16):
+  - Los diagnósticos se versionan (`supersededAt`), nunca se borran.
+  - Instancia `APROBADO` → no se puede re-diagnosticar (400).
+  - `/expert/*` exige acceso al proyecto (`assertInstanceAccess`).
+  - Sensibilidad validada con Zod.
+- **Sin datos** (VO = 0): `linguistic: null`, `nivelCGR: 'Sin datos'`; el motor CGR marca `sinDatos: true`. Nunca se muestra como "Eficaz".
+- **Claves internas:** `Deficiente/Aceptable/Satisfactorio` ≙ Ineficaz / Eficaz con salvedades / Eficaz (`ETIQUETA_CGR`).
+
+### Motor CGR oficial (G/CE-018 v2)
+
+Capa paralela a Mamdani. **Fuente única de verdad: PDF G/CE-018 v2** — ante duda de métrica/label/threshold/fórmula, consultar el PDF, NO inferir. Plan completo en [CGR_COMPLIANCE_ROADMAP.md](CGR_COMPLIANCE_ROADMAP.md).
+
+Motor puro testeable en [backend/src/modules/expert/engine/cgr-engine.ts](backend/src/modules/expert/engine/cgr-engine.ts):
+- **Binaria 0/1:** `complianceScore ≥ threshold (default 3)` → 1, sino 0.
+- **CPO** (Calificación Proporcional Obtenida) = VR/VO por factor; FC normaliza igualdad entre componentes; CPO sistema = ΣVRP/ΣVOP.
+- **Tabla Nº 4** (`classifyByCPO`): CPO≥0.67 EFICAZ · ≥0.34 EFICAZ_CON_SALVEDADES · <0.34 INEFICAZ.
+- **Tabla Nº 5** (`deriveDeficiencyType`): matriz Diseño×Eficacia → `DeficiencyType`. Se persiste en `QuestionResponse.deficiencyType` al `upsertResponse`.
+- **Tabla Nº 6** (`classifyDeficiency`): significatividad inversa al CPO.
+- Resultado serializado en `ExpertDiagnosis.cgrEvaluation` (Json).
+
+**Enums CGR** (siempre desde `generated/prisma/client.js`): `DeficiencyType`, `SignificatividadDeficiencia`, `SamplingType`, `RiskNature`, `ReportStage`.
+
+**Informes CGR (estructura RÍGIDA, secciones obligatorias):**
+- Ejecutivo (§7.2.1, secciones a-i) → `reports/renderers/executive-report-cgr.ts`
+- Analítico (§7.2.2, 4 atributos Condición/Criterio/Causa/Efecto por deficiencia) → `analytical-report-cgr.ts`
+- Planillas diseño/funcionamiento (§6.3) → `planilla-{disenio,funcionamiento}.ts`
+- Marco normativo en TODO informe oficial: helper `drawMarcoNormativo` en `pdf-styles.ts`.
+
+**Ciclo de informe** (`AuditProject.reportStage`, máquina de estados): `PENDIENTE → EVALUACION_COMPLETA → INFORME_BORRADOR → INFORME_REVISADO → INFORME_FINAL → ENTREGADO`. `PATCH /projects/:id/report-stage`. Transiciones a hitos (REVISADO/FINAL/ENTREGADO) notifican manager+supervisor.
+
+**Optimistic locking** (deficiencies, sampling, risks): cliente envía `expectedVersion`; mismatch → `AppError(409, 'STALE_VERSION')`; repo hace `version: { increment: 1 }` atómico. Frontend maneja 409 → toast + reload.
+
+### Ciclo COSO ERM integrado (módulos enlazados)
+
+Los módulos ya NO son silos. Clave de unión: **`componentId` + `projectId`**.
+
+- **Deficiencia → Riesgo**: `Risk.origin` (`MANUAL`/`DERIVADO_DEFICIENCIA`) + `Risk.sourceDeficiencyId` (FK). `GET /risks/suggest-from-deficiency/:deficiencyId` sugiere P×I según significatividad (MUY=4×5·SIG=3×4·NO=2×3, editable); el auditor confirma vía `POST /risks` (origin+sourceDeficiencyId). Idempotente: `findDerivedRisk` evita duplicados (409). UI: botón "Generar riesgo" en [InstanceDeficienciesPage](frontend/src/pages/questionnaires/InstanceDeficienciesPage.tsx) + badge "Derivado de deficiencia" en RisksPage.
+- **KRI → Riesgo**: `KRI.riskId` (opcional) vincula el indicador al riesgo que monitorea. Selector en el form de KRI.
+- **Vista de ciclo**: `GET /dashboard/:pid/coso-cycle` → por componente cruza CPO/nivel (motor) × deficiencias (x sig) × riesgos (x nivel) × KRI (último status) + bandera `coherencia` (OK/REVISAR). Regla: componente débil (CPO<0.67) sin riesgos o sin deficiencias = REVISAR; KRI rojo con CPO eficaz = REVISAR. UI: tab "Ciclo COSO" en ProjectDetailPage ([CosoCyclePanel](frontend/src/components/cgr/CosoCyclePanel.tsx)).
+- **Gating de coherencia**: `changeReportStage` a `INFORME_FINAL` se bloquea (`AppError.badRequest`) si `coso-cycle.resumen.aRevisar > 0`. Fuerza cerrar el ciclo antes de aprobar el informe.
+
+Enum nuevo: `RiskOrigin` (desde `generated/prisma/client.js`). Migración: `coso_cycle_links`.
 
 ---
 
-## 8. Módulos pendientes (roadmap)
+## 8. Roadmap CGR Compliance — COMPLETO (Fases A-E ✅)
 
-Orden sugerido:
+Fases A-E del [CGR_COMPLIANCE_ROADMAP.md](CGR_COMPLIANCE_ROADMAP.md) implementadas + hardening P0-P2:
+- P0: tests deficiency/sampling, seed CGR demo, CI con vitest + migrate status
+- P1: optimistic locking + RBAC audit (AUDITOR documenta deficiencias/muestreo)
+- P2: notificaciones reportStage, índices medidos (no requeridos a este volumen), restore drill (`bash scripts/restore-drill.sh`)
 
-1. **Riesgos:** CRUD + matriz probabilidad × impacto + planes de mitigación. Asociado a `Project` y/o a `Factor`.
-2. **KRI (Key Risk Indicators):** con timeline y gráficos (recomendar recharts o visx).
-3. **Reportes:** exportación PDF (para cliente auditado) y Excel (para trabajo interno). Probablemente con `pdfkit` / `exceljs` en backend.
+Pendiente opcional: workflow informe final UI avanzado, dashboard CGR ampliado, E2E CGR live.
 
-Cuando el usuario pida uno de estos, **invocar la skill `backend-module`** para el scaffolding del backend.
+Para nuevos módulos, **invocar skill `backend-module`** (+ `frontend-page` después de la API).
 
 ---
 
@@ -275,7 +343,7 @@ npm run dev                              # servidor con nodemon
 npx tsc --noEmit                         # typecheck (correr antes de dar algo por terminado)
 npx prisma migrate dev --name <desc>     # nueva migración
 npx prisma generate                      # regenerar cliente si editaste schema
-npm run seed                             # seed de roles + admin + catálogo COSO
+npm run seed                             # ⚠️ DESTRUCTIVO: borra datos de negocio y recarga demo (= npx tsx prisma/seed.ts)
 ```
 
 ### Frontend
@@ -291,6 +359,8 @@ npm run build         # build de producción
 docker compose up -d            # levanta postgres + redis + pgadmin
 docker compose logs -f postgres # debug
 docker compose down -v          # reset total (borra volúmenes)
+SEED_ON_START=true docker compose up -d backend   # ⚠️ seed DESTRUCTIVO al arrancar (default false; ignorado en production)
+docker compose -f docker-compose.yml -f docker-compose.e2e.yml up -d   # E2E: DISABLE_RATE_LIMIT=true
 ```
 
 ---
@@ -318,6 +388,15 @@ docker compose down -v          # reset total (borra volúmenes)
 - **Postgres en puerto 5433**, no 5432. Windows suele tener un Postgres local que choca.
 - **`req.user` viene de Passport como `Express.User`**; castear siempre: `req.user as unknown as JwtPayload`.
 - **Al aprobar una instancia (`ApprovalStatus.APROBADO`), las respuestas se bloquean.** El servicio tira `AppError.badRequest` si intentas escribir sobre una instancia aprobada.
+- **`prisma migrate diff --from-migrations` necesita `--shadow-database-url`.** En CI usar `prisma migrate status` para detectar drift.
+- **`prisma migrate dev` falla si no le pasas DB sin drift.** No usar `--skip-seed` (flag no existe en Prisma 7).
+- **`npm run build` emite a `dist/`** y vitest puede recoger los `.test.js` duplicados → falsos fallos en tests que escriben TMP. `vitest.config.ts` ya excluye `dist/`; si ves fallos raros, `rm -rf dist`.
+- **CGR: filtrar `deficiencyType: { not: NINGUNA }` excluye NULLs** (SQL three-valued logic). Para incluir legacy null usar `OR: [{ deficiencyType: null }, { deficiencyType: { not: NINGUNA } }]`.
+- **Auto-populate deficiencias derivado del CPO del componente** desde `ExpertDiagnosis.cgrEvaluation` — requiere diagnóstico ejecutado primero.
+- **`npm run seed` es destructivo para datos de negocio:** `cleanDemoData()` hace `deleteMany({})` sobre clientes, proyectos, instancias, respuestas, riesgos y diagnósticos. El contenedor `coso2-backend` **ya NO lo corre al arrancar**: `entrypoint.sh` solo seedea si `SEED_ON_START=true` (default `false` en `docker-compose.yml`) y nunca con `NODE_ENV=production`. Además `seed.ts` aborta con `NODE_ENV=production` salvo `ALLOW_DESTRUCTIVE_SEED=true`. Para seedear explícitamente: local `cd backend && npx tsx prisma/seed.ts`, o Docker `SEED_ON_START=true docker compose up -d backend` (recrea el contenedor; volver a `false` después). Para recargar la base de conocimiento sin borrar datos usar `scripts/sync-gce018.ts`.
+- **`DISABLE_RATE_LIMIT` ya no está en el compose base** (aplicaba también a prod). Para E2E: `docker compose -f docker-compose.yml -f docker-compose.e2e.yml up -d`. Nunca combinar el override e2e con `docker-compose.prod.yml`.
+- **Backups locales:** directorio configurable con env `BACKUPS_DIR`; default `<cwd>/backups` (`/app/backups` = volumen `backend-backups` en Docker; `backend/backups` en local).
+- **El gestor de paquetes es `pnpm`, NO npm.** Solo existe `pnpm-lock.yaml`. `npm install`/`npm i` revientan con `Cannot read properties of null (reading 'matches')` porque npm no entiende el `node_modules` symlinkeado de pnpm. Para instalar deps usar **`pnpm add <pkg>`** (`pnpm add -D` para dev). `npm run <script>` y `npx <bin>` sí funcionan (solo ejecutan, no resuelven árbol), por eso el resto de la guía los menciona.
 
 ---
 

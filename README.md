@@ -121,21 +121,21 @@ curl http://localhost:3000/api/v1/health
 # 5. Acceso
 # Frontend:  http://localhost:5173
 # Backend:   http://localhost:3000/api/v1
-# pgAdmin:   http://localhost:5050  (admin@deltaconsult.bo / admin123)
+# pgAdmin:   http://localhost:5050  (PGADMIN_EMAIL / PGADMIN_PASSWORD; defaults solo-dev en docker-compose.yml)
 ```
 
 ### Credenciales seed (solo DEV)
 
-| Rol | Email | Password |
-|---|---|---|
-| Admin | `admin@deltaconsult.bo` | `Admin@Delta2024!` |
-| Gerente | `maria.flores@deltaconsult.bo` | `Delta@2024!` |
-| Supervisor | `carlos.mamani@deltaconsult.bo` | `Delta@2024!` |
-| Auditor | `jose.gutierrez@deltaconsult.bo` | `Delta@2024!` |
-| Auditor | `ana.quispe@deltaconsult.bo` | `Delta@2024!` |
-| Consultor | `roberto.copa@deltaconsult.bo` | `Delta@2024!` |
+El seed (`npm run seed`, o `SEED_ON_START=true` en compose) crea:
 
-> ⚠️ Rotar todas las contraseñas antes de cualquier deploy a producción.
+- **Admin** `admin@deltaconsult.bo` — password desde `SEED_ADMIN_PASSWORD`. Fuera de producción hay un
+  default de desarrollo (ver `CLAUDE.md`); con `NODE_ENV=production` la variable es **obligatoria** (≥ 12 caracteres).
+- **Usuarios demo** (gerente, supervisores, auditores, consultor `@deltaconsult.bo`) — password desde
+  `SEED_DEMO_PASSWORD` (default dev). Solo se crean si `SEED_DEMO_USERS !== 'false'` y `NODE_ENV !== 'production'`.
+
+El seed imprime únicamente los emails; las contraseñas nunca se escriben en logs.
+
+> ⚠️ Los defaults de desarrollo son públicos: nunca usarlos fuera de un entorno local.
 
 ---
 
@@ -293,24 +293,29 @@ Detalle de findings + política en [`docs/SECURITY_FINDINGS.md`](docs/SECURITY_F
 Stack override en [`docker-compose.prod.yml`](docker-compose.prod.yml):
 
 ```bash
-# Variables prod (no commitear)
-cp backend/.env.example backend/.env
-# Editar: JWT_SECRET, OAuth secrets, SMTP, REDIS_PASSWORD, SENTRY_DSN, METRICS_TOKEN
+# Variables prod (no commitear). Interpolación de compose (.env raíz o entorno del host):
+#   DB_PASSWORD, REDIS_PASSWORD, JWT_SECRET, JWT_REFRESH_SECRET (≥ 32, distintos),
+#   FRONTEND_URL (https://…), BACKUP_PUBLIC_KEY (node scripts/backup-genkey.mjs)
+# Secretos extra del backend (SMTP_*, SENTRY_DSN, METRICS_TOKEN, BACKUP_S3_*, OAuth):
+cp backend/.env.example backend/.env.production   # o BACKEND_ENV_FILE=/ruta/segura
 
-# Levantar prod
+# Levantar prod (build de imágenes prod + migraciones one-off + backend + nginx)
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 
 # Diferencias vs dev:
-# - NODE_ENV=production (HSTS, CSP estricto, sin source maps)
-# - Frontend nginx multi-stage build
-# - DB/Redis ports NO expuestos al host
+# - Backend: target `prod` del Dockerfile multi-stage → `node dist/index.js`, sin fuentes TS ni
+#   devDeps, USER node. Migraciones en el servicio one-off `migrate` (prisma migrate deploy).
+# - env.ts valida en producción: JWT ≥ 32, FRONTEND_URL https, BACKUP_PUBLIC_KEY y password de Redis.
+# - `environment` del backend reemplazado (!override): sin CI/polling/URLs localhost del dev.
+# - Frontend: nginx multi-stage; proxy /api/ y /socket.io/ → backend:3000 (VITE_API_URL=/api/v1).
+# - DB/Redis/backend sin puertos al host; solo nginx :80 (TLS en el balanceador/reverse proxy).
 # - Redis password obligatorio + appendonly + maxmemory LRU
-# - Resource limits (memory + CPU) por servicio
-# - Logs json-file rotation (max-size=100m max-file=10)
-# - Volúmenes persistentes: backend-uploads, backend-backups, postgres-data, redis-data
-# - Healthchecks habilitados
-# - pgAdmin removido
+# - Resource limits, logs json-file con rotación, healthchecks
+# - pgAdmin deshabilitado (profile dev-tools)
 ```
+
+pnpm está fijado (`packageManager: pnpm@10.34.9` en `backend/` y `frontend/`, mismo valor en Dockerfiles y CI).
+Usar `corepack enable` para obtener la versión correcta.
 
 Procedimiento de backup/restore: [`docs/BACKUP_RESTORE.md`](docs/BACKUP_RESTORE.md)
 Política de retención de datos: [`docs/DATA_RETENTION.md`](docs/DATA_RETENTION.md)

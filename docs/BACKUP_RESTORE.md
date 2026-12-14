@@ -7,10 +7,25 @@
 ### Backups automáticos
 - **Job programado**: `backup.job.ts` corre diariamente a las **06:00 UTC** (02:00 Bolivia, hora valle).
 - **Pipeline**: `pg_dump --format=plain → gzip → /app/backups/coso2_<db>_<timestamp>.sql.gz`.
-- **Volumen Docker**: `backend-backups` (declarado en `docker-compose.yml`). Persistente entre restarts del container.
+- **Volumen Docker**: `backend-backups` (declarado en `docker-compose.yml`), montado en `/app/backups`. Persistente entre restarts del container.
+- **Directorio configurable**: env `BACKUPS_DIR` (opcional). Default `<cwd>/backups` → `/app/backups` en el contenedor, `backend/backups` al correr el backend local desde `backend/`. `scripts/restore-drill.sh` busca en `$BACKUPS_DIR`, `backend/backups` y `backups/` (raíz).
 - **Retención**: 30 días. Backups más antiguos del tipo `automatic` se borran automáticamente + registro `BackupRecord` asociado.
 - **Integridad**: cada backup tiene SHA-256 logueado (primeros 16 chars). Verificable contra archivo.
 - **Registro**: cada backup crea fila en tabla `BackupRecord` con `type`, `filePath`, `sizeBytes`, `status`, `createdById` (primer ADMIN activo).
+
+### Producción: cifrado obligatorio, scheduler coordinado y permisos
+
+- **Cifrado obligatorio en producción**: `env.ts` rechaza el arranque con `NODE_ENV=production` si falta
+  `BACKUP_PUBLIC_KEY` (generar con `node scripts/backup-genkey.mjs`; la privada se guarda OFFLINE).
+  Los archivos quedan como `coso2_<db>_<timestamp>.sql.gz.enc`.
+- **Scheduler multi-réplica**: el job `backup` (06:00 UTC) usa lock Redis (`scheduler:lock:backup`) y
+  `scheduler:lastRun:backup` persistente → una sola réplica lo ejecuta, un reinicio no lo duplica y, si el
+  proceso estuvo caído a la hora programada, se recupera dentro de las 6 h siguientes (catch-up).
+  Sin Redis: fallback in-process con warning en log.
+- **Imagen prod (`USER node`)**: `/app/backups` pertenece a `node`. Un volumen `backend-backups` creado antes
+  por la imagen dev (root) puede requerir `docker run --rm -v coso2_backend-backups:/b alpine chown -R 1000:1000 /b`.
+- **Restore drill CI** (`.github/workflows/ci.yml`, semanal): ejecuta el job REAL `runBackupJob` con
+  `BACKUPS_DIR`, descifra con la privada efímera, restaura en una DB nueva y valida tablas/migraciones/usuarios.
 
 ### Objetivos
 - **RPO (Recovery Point Objective)**: 24 horas máximo (próximo backup completo). Para RPO menor, configurar WAL archiving o backups más frecuentes.
@@ -104,11 +119,27 @@ docker exec coso2-postgres psql -U coso2_user -d coso2_db -c \
 ```
 
 ### Paso 6: Re-iniciar app
+
+> ℹ️ El backend **ya NO ejecuta el seed al arrancar** (`SEED_ON_START=false` por defecto en `docker-compose.yml`;
+> además el seed nunca corre con `NODE_ENV=production`). El seed es destructivo (`cleanDemoData()` borra clientes,
+> proyectos, instancias, respuestas, riesgos y diagnósticos), así que **verificar que `SEED_ON_START` NO esté en `true`**
+> antes de reiniciar, o el restore se perdería.
+
 ```bash
+# Confirmar que el seed está desactivado
+docker compose config | grep SEED_ON_START   # debe mostrar "false"
+
 docker compose start backend frontend
 
 # Verificar healthcheck
 curl -f http://localhost:3000/api/v1/health
+
+# Re-verificar conteos: deben coincidir con los del Paso 5 (el arranque no debe tocar datos)
+docker exec coso2-postgres psql -U coso2_user -d coso2_db -c   "SELECT
+     (SELECT count(*) FROM users) AS users,
+     (SELECT count(*) FROM audit_projects) AS projects,
+     (SELECT count(*) FROM risks) AS risks,
+     (SELECT count(*) FROM audit_logs) AS audit_logs;"
 ```
 
 ### Paso 7: Smoke test
