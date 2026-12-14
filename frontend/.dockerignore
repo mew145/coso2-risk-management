@@ -2,3 +2,12 @@ node_modules
 dist
 .git
 *.log
+coverage
+tsconfig.tsbuildinfo
+
+# Secretos: nunca dentro de la imagen. Vite recibe VITE_* por build args / environment.
+.env
+.env.*
+!.env.example
+
+.claude

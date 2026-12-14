@@ -2,3 +2,18 @@ node_modules
 dist
 .git
 *.log
+coverage
+
+# Secretos: nunca dentro de la imagen. La config llega por environment/env_file (docker-compose).
+.env
+.env.*
+!.env.example
+
+# Datos runtime (van en volúmenes)
+backups
+uploads
+reports-archive
+
+# Artefactos ajenos al backend
+frontend
+.claude

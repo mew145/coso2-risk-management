@@ -39,13 +39,23 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
+      target: dev   # hot reload (tsx watch). Producción: target prod en docker-compose.prod.yml
     container_name: coso2-backend
     restart: unless-stopped
     ports:
       - "3000:3000"
+    # backend/.env ya NO se copia a la imagen (.dockerignore). Las variables que no estén en
+    # `environment` (SMTP_*, BACKUP_*, SENTRY_*, …) llegan por env_file. `environment` tiene prioridad.
+    env_file:
+      - path: ./backend/.env
+        required: false
     environment:
       NODE_ENV: development
       PORT: 3000
+      # Seed destructivo al arrancar (borra datos de negocio y recarga demo).
+      # Default "false". Poner "true" solo para resetear un entorno local; nunca corre con NODE_ENV=production.
+      # (DISABLE_RATE_LIMIT para E2E vive en docker-compose.e2e.yml, no aquí.)
+      SEED_ON_START: ${SEED_ON_START:-false}
       DATABASE_URL: postgresql://${DB_USER:-coso2_user}:${DB_PASSWORD:-coso2_pass}@postgres:5432/${DB_NAME:-coso2_db}
       REDIS_URL: redis://redis:6379
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env}
@@ -71,6 +81,9 @@ services:
       - ./backend/assets:/app/assets
       - backend-backups:/app/backups
       - backend-uploads:/app/uploads
+      # storage.ts resuelve UPLOADS_DIR a /uploads (3 niveles sobre src/config): mismo volumen
+      # montado ahí para que las evidencias persistan.
+      - backend-uploads:/uploads
     healthcheck:
       test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:3000/api/v1/health"]
       interval: 30s
@@ -92,8 +105,8 @@ services:
     ports:
       - "5050:80"
     environment:
-      PGADMIN_DEFAULT_EMAIL: admin@deltaconsult.bo
-      PGADMIN_DEFAULT_PASSWORD: admin123
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-admin@deltaconsult.bo}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-admin123}   # solo dev local
     networks:
       - coso2-network
 
@@ -106,8 +119,8 @@ services:
     ports:
       - "5173:5173"
     environment:
-      VITE_API_URL: http://localhost:3000/api/v1
-      VITE_WS_URL: http://localhost:3000
+      # El frontend usa baseURL /api/v1 + proxy de Vite (vite.config.ts) → backend en la red de compose.
+      VITE_PROXY_TARGET: http://backend:3000
       CHOKIDAR_USEPOLLING: "true"
       CHOKIDAR_INTERVAL: "500"
       CI: "true"

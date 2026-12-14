@@ -2,11 +2,12 @@
   "vcs": {
     "enabled": true,
     "clientKind": "git",
-    "useIgnoreFile": true
+    "useIgnoreFile": true,
+    "root": ".."
   },
   "files": {
     "ignoreUnknown": false,
-    "ignore": ["node_modules", "dist", "prisma/migrations"]
+    "includes": ["**", "!**/node_modules", "!**/dist", "!**/prisma/migrations"]
   },
   "formatter": {
     "enabled": true,

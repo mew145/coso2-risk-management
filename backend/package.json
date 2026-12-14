@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@10.34.9",
   "pnpm": {
     "onlyBuiltDependencies": [
       "@prisma/engines",
@@ -22,6 +23,7 @@
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
     "db:seed": "tsx prisma/seed.ts",
+    "seed": "tsx prisma/seed.ts",
     "db:studio": "prisma studio --url=\"postgresql://coso2_user:coso2_pass@localhost:5432/coso2_db\""
   },
   "dependencies": {
@@ -34,6 +36,7 @@
     "bullmq": "^5.76.10",
     "cors": "^2.8.6",
     "dotenv": "^17.3.1",
+    "echarts": "^5.6.0",
     "exceljs": "^4.4.0",
     "express": "^5.2.1",
     "express-rate-limit": "^8.3.1",

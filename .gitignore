@@ -10,6 +10,9 @@ build/
 .env
 .env.local
 .env.*.local
+.env.production
+.env.*.production
+!.env.example
 
 # IDE
 .vscode/
@@ -37,15 +40,20 @@ npm-debug.log*
 # Testing
 coverage/
 
-# Backups
+# Backups (datos runtime; nunca versionar dumps)
 backups/
 
 # Temporary files
 *.tmp
 *.swp
 
-# Scratch artifacts
-.pdf_extracted.txt
-canonical-structure.json
+# Scratch artifacts (solo en la raíz; backend/prisma/canonical-structure*.json SÍ se versionan)
+/.pdf_extracted.txt
+/canonical-structure.json
 __pycache__/
 pixel-agents/
+
+# Artefactos generados
+e2e/playwright-report/
+e2e/test-results/
+*.tsbuildinfo
