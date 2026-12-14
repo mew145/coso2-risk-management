@@ -3,3 +3,8 @@ allowBuilds:
   bcrypt: true
   esbuild: true
   prisma: true
+
+# Parches de seguridad en dependencias transitivas (pnpm audit high/critical)
+overrides:
+  effect: '>=3.22.1 <4'
+  unzipper: ^0.12.5
