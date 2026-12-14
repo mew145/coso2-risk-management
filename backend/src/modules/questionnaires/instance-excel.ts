@@ -27,7 +27,10 @@ export const COLUMNAS = [
 ] as const;
 
 type ColKey = (typeof COLUMNAS)[number]['key'];
-const COL_INDEX = Object.fromEntries(COLUMNAS.map((c, i) => [c.key, i + 1])) as Record<ColKey, number>;
+const COL_INDEX = Object.fromEntries(COLUMNAS.map((c, i) => [c.key, i + 1])) as Record<
+  ColKey,
+  number
+>;
 
 export type Escala = 'BINARIA' | 'ESCALA_0_5';
 
@@ -64,6 +67,25 @@ export interface RespuestaImportada {
   naJustification: string | null;
 }
 
+/** Respuesta ya guardada, para no re-validar filas que el auditor no tocó. */
+export type RespuestaActual = Omit<RespuestaImportada, 'mainQuestionId' | 'designAnswer'> & {
+  designAnswer: string | null;
+};
+
+const igual = (a: unknown, b: unknown) => (a ?? null) === (b ?? null);
+
+/** true si la fila importada es idéntica a lo ya guardado (no hay cambio que persistir). */
+export function sinCambios(r: RespuestaImportada, prev: RespuestaActual | undefined): boolean {
+  return (
+    !!prev &&
+    igual(prev.designAnswer, r.designAnswer) &&
+    igual(prev.complianceScore, r.complianceScore) &&
+    igual(prev.workPaperRefDesign, r.workPaperRefDesign) &&
+    igual(prev.workPaperRef, r.workPaperRef) &&
+    igual(prev.naJustification, r.naJustification)
+  );
+}
+
 export interface ErrorFila {
   fila: number;
   mensaje: string;
@@ -81,7 +103,9 @@ export async function construirPlanilla(
   wb.creator = 'Delta Consult — Sistema Experto COSO';
   wb.created = new Date();
 
-  const ws = wb.addWorksheet(HOJA_CONTROLES, { views: [{ state: 'frozen', ySplit: 1, xSplit: 1 }] });
+  const ws = wb.addWorksheet(HOJA_CONTROLES, {
+    views: [{ state: 'frozen', ySplit: 1, xSplit: 1 }],
+  });
   ws.columns = COLUMNAS.map((c) => ({ key: c.key, header: c.header, width: c.width }));
   const head = ws.getRow(1);
   head.font = { bold: true, color: { argb: 'FFFFFFFF' } };
@@ -128,7 +152,10 @@ export async function construirPlanilla(
       formulae: [eficaciaLista],
       showErrorMessage: true,
       errorTitle: 'Eficacia',
-      error: meta.escala === 'BINARIA' ? 'La eficacia es 0 (no funciona) o 1 (funciona)' : 'Use un valor de 0 a 5',
+      error:
+        meta.escala === 'BINARIA'
+          ? 'La eficacia es 0 (no funciona) o 1 (funciona)'
+          : 'Use un valor de 0 a 5',
     };
   }
 
@@ -164,7 +191,11 @@ export function textoCelda(v: ExcelJS.CellValue): string {
   if (typeof v === 'object') {
     if (v instanceof Date) return v.toISOString();
     if ('result' in v) return textoCelda(v.result as ExcelJS.CellValue);
-    if ('richText' in v) return v.richText.map((r) => r.text).join('').trim();
+    if ('richText' in v)
+      return v.richText
+        .map((r) => r.text)
+        .join('')
+        .trim();
     if ('text' in v) return String(v.text).trim();
     return '';
   }
@@ -180,12 +211,17 @@ export async function leerPlanilla(buffer: Buffer): Promise<FilaLeida[]> {
     throw new Error('El archivo no es una planilla Excel (.xlsx) válida');
   }
   const ws = wb.getWorksheet(HOJA_CONTROLES);
-  if (!ws) throw new Error(`La planilla no tiene la hoja "${HOJA_CONTROLES}". Descargue la plantilla del formulario.`);
+  if (!ws)
+    throw new Error(
+      `La planilla no tiene la hoja "${HOJA_CONTROLES}". Descargue la plantilla del formulario.`,
+    );
 
   const head = ws.getRow(1);
   for (const c of COLUMNAS) {
     if (textoCelda(head.getCell(COL_INDEX[c.key]).value) !== c.header) {
-      throw new Error(`Encabezados inesperados (columna "${c.header}"). Descargue la plantilla del formulario y no modifique sus columnas.`);
+      throw new Error(
+        `Encabezados inesperados (columna "${c.header}"). Descargue la plantilla del formulario y no modifique sus columnas.`,
+      );
     }
   }
 
@@ -221,10 +257,17 @@ function normalizarDiseno(s: string): 'SI' | 'NO' | 'NA' | null {
 /**
  * Valida las filas leídas contra los controles del formulario.
  * Las filas sin diseño ni eficacia se omiten (no modifican respuestas existentes).
+ * Una fila idéntica a la respuesta ya guardada (`ctx.actuales`) no se re-valida contra
+ * las reglas de N/A: no cambia nada, y datos previos no deben bloquear la importación
+ * del resto. Las filas modificadas se validan completas.
  */
 export function validarFilas(
   filas: FilaLeida[],
-  ctx: { controlesValidos: ReadonlySet<string>; escala: Escala },
+  ctx: {
+    controlesValidos: ReadonlySet<string>;
+    escala: Escala;
+    actuales?: ReadonlyMap<string, RespuestaActual>;
+  },
 ): { respuestas: RespuestaImportada[]; errores: ErrorFila[]; omitidas: number } {
   const respuestas: RespuestaImportada[] = [];
   const errores: ErrorFila[] = [];
@@ -233,12 +276,16 @@ export function validarFilas(
 
   for (const f of filas) {
     if (!f.id) {
-      if (f.diseno || f.eficacia) errores.push({ fila: f.fila, mensaje: 'Falta el ID del control' });
+      if (f.diseno || f.eficacia)
+        errores.push({ fila: f.fila, mensaje: 'Falta el ID del control' });
       else omitidas++;
       continue;
     }
     if (!ctx.controlesValidos.has(f.id)) {
-      errores.push({ fila: f.fila, mensaje: 'El control no pertenece al cuestionario de esta instancia' });
+      errores.push({
+        fila: f.fila,
+        mensaje: 'El control no pertenece al cuestionario de esta instancia',
+      });
       continue;
     }
     if (vistos.has(f.id)) {
@@ -253,7 +300,10 @@ export function validarFilas(
     }
     const diseno = normalizarDiseno(f.diseno);
     if (!f.diseno) {
-      errores.push({ fila: f.fila, mensaje: 'Indique el diseño (SI, NO o NA) además de la eficacia' });
+      errores.push({
+        fila: f.fila,
+        mensaje: 'Indique el diseño (SI, NO o NA) además de la eficacia',
+      });
       continue;
     }
     if (!diseno) {
@@ -264,7 +314,8 @@ export function validarFilas(
     let score: number | null = null;
     if (f.eficacia) {
       const n = Number(f.eficacia.replace(',', '.'));
-      const valido = ctx.escala === 'BINARIA' ? n === 0 || n === 1 : Number.isInteger(n) && n >= 0 && n <= 5;
+      const valido =
+        ctx.escala === 'BINARIA' ? n === 0 || n === 1 : Number.isInteger(n) && n >= 0 && n <= 5;
       if (!valido) {
         errores.push({
           fila: f.fila,
@@ -278,25 +329,37 @@ export function validarFilas(
       score = n;
     }
 
-    if (diseno === 'NA') {
-      if (score !== null) {
-        errores.push({ fila: f.fila, mensaje: 'Un control N/A no se califica: deje la eficacia vacía' });
-        continue;
-      }
-      if (!f.justificacionNA) {
-        errores.push({ fila: f.fila, mensaje: 'Un control N/A requiere justificación (G/CE-018 v2 p. 50)' });
-        continue;
-      }
-    }
-
-    respuestas.push({
+    const respuesta: RespuestaImportada = {
       mainQuestionId: f.id,
       designAnswer: diseno,
       complianceScore: score,
       workPaperRefDesign: f.refDiseno || null,
       workPaperRef: f.refEficacia || null,
-      naJustification: diseno === 'NA' ? f.justificacionNA : null,
-    });
+      naJustification: diseno === 'NA' ? f.justificacionNA || null : null,
+    };
+    if (sinCambios(respuesta, ctx.actuales?.get(f.id))) {
+      respuestas.push(respuesta);
+      continue;
+    }
+
+    if (diseno === 'NA') {
+      if (score !== null) {
+        errores.push({
+          fila: f.fila,
+          mensaje: 'Un control N/A no se califica: deje la eficacia vacía',
+        });
+        continue;
+      }
+      if (!f.justificacionNA) {
+        errores.push({
+          fila: f.fila,
+          mensaje: 'Un control N/A requiere justificación (G/CE-018 v2 p. 50)',
+        });
+        continue;
+      }
+    }
+
+    respuestas.push(respuesta);
   }
   return { respuestas, errores, omitidas };
 }

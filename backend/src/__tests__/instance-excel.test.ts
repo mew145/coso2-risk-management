@@ -29,7 +29,11 @@ const control = (id: string, extra: Partial<ControlPlanilla> = {}): ControlPlani
   ...extra,
 });
 
-const META = { formulario: 'F-6209 — Ambiente de Control', proyecto: 'Proyecto X', escala: 'BINARIA' as const };
+const META = {
+  formulario: 'F-6209 — Ambiente de Control',
+  proyecto: 'Proyecto X',
+  escala: 'BINARIA' as const,
+};
 const VALIDOS = new Set([ID1, ID2, ID3]);
 
 const fila = (n: number, f: Partial<FilaLeida>): FilaLeida => ({
@@ -54,7 +58,10 @@ async function editar(buf: Buffer, cambios: Record<string, string | number>): Pr
 
 describe('Planilla Excel de respuestas — ida y vuelta', () => {
   it('genera la hoja con los encabezados fijos y los controles pre-cargados', async () => {
-    const buf = await construirPlanilla(META, [control(ID1, { designAnswer: 'SI', complianceScore: 1 }), control(ID2)]);
+    const buf = await construirPlanilla(META, [
+      control(ID1, { designAnswer: 'SI', complianceScore: 1 }),
+      control(ID2),
+    ]);
     const filas = await leerPlanilla(buf);
     expect(filas).toHaveLength(2);
     expect(filas[0]).toMatchObject({ fila: 2, id: ID1, diseno: 'SI', eficacia: '1' });
@@ -70,7 +77,10 @@ describe('Planilla Excel de respuestas — ida y vuelta', () => {
       G3: 'NA',
       K3: 'La entidad no tiene unidades desconcentradas',
     });
-    const { respuestas, errores } = validarFilas(await leerPlanilla(buf), { controlesValidos: VALIDOS, escala: 'BINARIA' });
+    const { respuestas, errores } = validarFilas(await leerPlanilla(buf), {
+      controlesValidos: VALIDOS,
+      escala: 'BINARIA',
+    });
     expect(errores).toEqual([]);
     expect(respuestas).toEqual([
       {
@@ -98,13 +108,24 @@ describe('Planilla Excel de respuestas — ida y vuelta', () => {
   });
 
   it('rechaza un archivo que no es .xlsx', async () => {
-    await expect(leerPlanilla(Buffer.from('no es excel'))).rejects.toThrow(/no es una planilla Excel/);
+    await expect(leerPlanilla(Buffer.from('no es excel'))).rejects.toThrow(
+      /no es una planilla Excel/,
+    );
   });
 
   it('los encabezados de la plantilla coinciden con COLUMNAS', () => {
     expect(COLUMNAS.map((c) => c.key)).toEqual([
-      'id', 'componente', 'factor', 'numero', 'seccion', 'control',
-      'diseno', 'eficacia', 'refDiseno', 'refEficacia', 'justificacionNA',
+      'id',
+      'componente',
+      'factor',
+      'numero',
+      'seccion',
+      'control',
+      'diseno',
+      'eficacia',
+      'refDiseno',
+      'refEficacia',
+      'justificacionNA',
     ]);
   });
 });
@@ -119,7 +140,11 @@ describe('validarFilas — reglas de la G/CE-018 v2', () => {
 
   it('normaliza el diseño (Sí, N/A, minúsculas)', () => {
     const r = validarFilas(
-      [fila(2, { diseno: 'Sí', eficacia: '1' }), fila(3, { id: ID2, diseno: 'n/a', justificacionNA: 'motivo' }), fila(4, { id: ID3, diseno: 'no', eficacia: '0' })],
+      [
+        fila(2, { diseno: 'Sí', eficacia: '1' }),
+        fila(3, { id: ID2, diseno: 'n/a', justificacionNA: 'motivo' }),
+        fila(4, { id: ID3, diseno: 'no', eficacia: '0' }),
+      ],
       ctx,
     );
     expect(r.errores).toEqual([]);
@@ -128,21 +153,29 @@ describe('validarFilas — reglas de la G/CE-018 v2', () => {
 
   it('eficacia binaria: solo 0 o 1 (§5.16.2 f)', () => {
     const r = validarFilas([fila(2, { diseno: 'SI', eficacia: '3' })], ctx);
-    expect(r.errores).toEqual([{ fila: 2, mensaje: expect.stringContaining('solo puede ser 0 o 1') }]);
+    expect(r.errores).toEqual([
+      { fila: 2, mensaje: expect.stringContaining('solo puede ser 0 o 1') },
+    ]);
   });
 
   it('escala 0-5 (CE/18): acepta enteros de 0 a 5', () => {
-    const r = validarFilas([fila(2, { diseno: 'SI', eficacia: '4' }), fila(3, { id: ID2, diseno: 'SI', eficacia: '7' })], {
-      ...ctx,
-      escala: 'ESCALA_0_5',
-    });
+    const r = validarFilas(
+      [fila(2, { diseno: 'SI', eficacia: '4' }), fila(3, { id: ID2, diseno: 'SI', eficacia: '7' })],
+      {
+        ...ctx,
+        escala: 'ESCALA_0_5',
+      },
+    );
     expect(r.respuestas).toHaveLength(1);
     expect(r.errores.map((e) => e.fila)).toEqual([3]);
   });
 
   it('N/A exige justificación y no se califica (p. 50)', () => {
     const r = validarFilas(
-      [fila(2, { diseno: 'NA' }), fila(3, { id: ID2, diseno: 'NA', eficacia: '1', justificacionNA: 'x' })],
+      [
+        fila(2, { diseno: 'NA' }),
+        fila(3, { id: ID2, diseno: 'NA', eficacia: '1', justificacionNA: 'x' }),
+      ],
       ctx,
     );
     expect(r.errores).toEqual([
@@ -163,12 +196,56 @@ describe('validarFilas — reglas de la G/CE-018 v2', () => {
 
   it('rechaza controles ajenos al cuestionario y repetidos', () => {
     const r = validarFilas(
-      [fila(2, { id: 'otro', diseno: 'SI', eficacia: '1' }), fila(3, { diseno: 'SI', eficacia: '1' }), fila(4, { diseno: 'NO', eficacia: '0' })],
+      [
+        fila(2, { id: 'otro', diseno: 'SI', eficacia: '1' }),
+        fila(3, { diseno: 'SI', eficacia: '1' }),
+        fila(4, { diseno: 'NO', eficacia: '0' }),
+      ],
       ctx,
     );
     expect(r.errores.map((e) => [e.fila, e.mensaje])).toEqual([
       [2, expect.stringContaining('no pertenece')],
       [4, expect.stringContaining('repetido')],
+    ]);
+  });
+
+  it('una fila idéntica a lo ya guardado no se re-valida (N/A legado sin justificación)', () => {
+    const actuales = new Map([
+      [
+        ID1,
+        {
+          designAnswer: 'NA',
+          complianceScore: null,
+          workPaperRefDesign: null,
+          workPaperRef: null,
+          naJustification: null,
+        },
+      ],
+    ]);
+    const r = validarFilas(
+      [fila(2, { diseno: 'NA' }), fila(3, { id: ID2, diseno: 'SI', eficacia: '1' })],
+      { ...ctx, actuales },
+    );
+    expect(r.errores).toEqual([]);
+    expect(r.respuestas).toHaveLength(2);
+  });
+
+  it('una fila modificada sí se valida completa aunque exista respuesta previa', () => {
+    const actuales = new Map([
+      [
+        ID1,
+        {
+          designAnswer: 'SI',
+          complianceScore: 1,
+          workPaperRefDesign: null,
+          workPaperRef: null,
+          naJustification: null,
+        },
+      ],
+    ]);
+    const r = validarFilas([fila(2, { diseno: 'NA' })], { ...ctx, actuales });
+    expect(r.errores).toEqual([
+      { fila: 2, mensaje: expect.stringContaining('requiere justificación') },
     ]);
   });
 });

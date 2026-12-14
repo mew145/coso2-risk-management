@@ -18,6 +18,8 @@ import { thresholdForEscala } from '../reports/cgr-project-cpo.js';
 import {
   construirPlanilla,
   leerPlanilla,
+  type RespuestaActual,
+  sinCambios,
   validarFilas,
   type ControlPlanilla,
   type Escala,
@@ -938,9 +940,13 @@ export class InstanceService {
     const questions = await this._controlesPlanilla(instanceId, instance.templateId);
     const byId = new Map(questions.map((q) => [q.id, q]));
 
+    const actuales = new Map<string, RespuestaActual>();
+    for (const q of questions) if (q.responses[0]) actuales.set(q.id, q.responses[0]);
+
     const { respuestas, errores, omitidas } = validarFilas(filas, {
       controlesValidos: new Set(byId.keys()),
       escala,
+      actuales,
     });
     if (errores.length > 0) {
       const err = AppError.badRequest(
@@ -959,18 +965,7 @@ export class InstanceService {
     });
     const thrByComp = new Map(configs.map((c) => [c.componentId, c.cgrBinaryThreshold]));
 
-    const igual = (a: unknown, b: unknown) => (a ?? null) === (b ?? null);
-    const cambios = respuestas.filter((r) => {
-      const prev = byId.get(r.mainQuestionId)?.responses[0];
-      return !(
-        prev &&
-        igual(prev.designAnswer, r.designAnswer) &&
-        igual(prev.complianceScore, r.complianceScore) &&
-        igual(prev.workPaperRefDesign, r.workPaperRefDesign) &&
-        igual(prev.workPaperRef, r.workPaperRef) &&
-        igual(prev.naJustification, r.naJustification)
-      );
-    });
+    const cambios = respuestas.filter((r) => !sinCambios(r, actuales.get(r.mainQuestionId)));
 
     if (cambios.length > 0) {
       await prisma.$transaction(
