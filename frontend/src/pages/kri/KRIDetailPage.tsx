@@ -1,25 +1,20 @@
-import { useCallback, useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
-import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
-import { ArrowLeft, Loader2, Plus, X, Calendar, Activity } from 'lucide-react';
-import { api } from '@lib/api';
-import { useAuthStore } from '@stores/authStore';
+import { ErrorMessage } from '@components/shared/ErrorMessage';
+import { LoadingSpinner } from '@components/shared/LoadingSpinner';
 import { Button } from '@components/ui/button';
 import { Card, CardContent } from '@components/ui/card';
 import { Input } from '@components/ui/input';
 import { Label } from '@components/ui/label';
-import { LoadingSpinner } from '@components/shared/LoadingSpinner';
-import { ErrorMessage } from '@components/shared/ErrorMessage';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { api } from '@lib/api';
+import { useAuthStore } from '@stores/authStore';
+import { Activity, ArrowLeft, Calendar, Loader2, Plus, X } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { useNavigate, useParams } from 'react-router-dom';
+import { z } from 'zod';
+import type { ApiResponse, KRIDetail, KRIFrequency, KRIMeasurement } from '../../types/index.js';
 import { KRIStatusBadge } from './KRIStatusBadge';
 import { KRITimelineChart } from './KRITimelineChart';
-import type {
-  ApiResponse,
-  KRIDetail,
-  KRIFrequency,
-  KRIMeasurement,
-} from '../../types/index.js';
 
 const FREQ_LABELS: Record<KRIFrequency, string> = {
   DIARIA: 'Diaria',
@@ -34,6 +29,13 @@ const measurementSchema = z.object({
   calculatedAt: z.string().optional().or(z.literal('')),
 });
 type MeasurementInput = z.infer<typeof measurementSchema>;
+
+interface KRIHistoryPage {
+  items: KRIMeasurement[];
+  totalCount: number;
+  limit: number;
+  truncated: boolean;
+}
 
 function formatDateTime(iso: string): string {
   const d = new Date(iso);
@@ -50,8 +52,7 @@ export default function KRIDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { user } = useAuthStore();
-  const canRecord =
-    user?.role === 'ADMIN' || user?.role === 'GERENTE' || user?.role === 'AUDITOR';
+  const canRecord = user?.role === 'ADMIN' || user?.role === 'GERENTE' || user?.role === 'AUDITOR';
 
   const [kri, setKri] = useState<KRIDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -75,6 +76,38 @@ export default function KRIDetailPage() {
     load();
   }, [load]);
 
+  // Historial con filtro por rango de fechas (totales calculados en backend)
+  const [histFrom, setHistFrom] = useState('');
+  const [histTo, setHistTo] = useState('');
+  const [hist, setHist] = useState<KRIHistoryPage | null>(null);
+  const [histLoading, setHistLoading] = useState(false);
+  const [histError, setHistError] = useState<string | null>(null);
+
+  const loadHistory = useCallback(async () => {
+    if (!id) return;
+    if (histFrom && histTo && histFrom > histTo) {
+      setHistError('La fecha "desde" debe ser anterior o igual a "hasta"');
+      return;
+    }
+    setHistLoading(true);
+    setHistError(null);
+    try {
+      const params = new URLSearchParams({ limit: '500' });
+      if (histFrom) params.set('from', new Date(`${histFrom}T00:00:00`).toISOString());
+      if (histTo) params.set('to', new Date(`${histTo}T23:59:59.999`).toISOString());
+      const { data } = await api.get<ApiResponse<KRIHistoryPage>>(`/kri/${id}/history?${params}`);
+      if (data.success && data.data) setHist(data.data);
+    } catch {
+      setHistError('Error al cargar el historial de mediciones');
+    } finally {
+      setHistLoading(false);
+    }
+  }, [id, histFrom, histTo]);
+
+  useEffect(() => {
+    void loadHistory();
+  }, [loadHistory]);
+
   if (loading) {
     return (
       <div className="flex items-center justify-center py-12">
@@ -96,6 +129,8 @@ export default function KRIDetailPage() {
   }
 
   const latest = kri.history[0] ?? null;
+  const histItems: KRIMeasurement[] = hist?.items ?? [];
+  const histTotal = hist?.totalCount ?? 0;
 
   return (
     <div className="space-y-6">
@@ -166,7 +201,9 @@ export default function KRIDetailPage() {
                 <>
                   <span className="text-3xl font-bold text-foreground tabular-nums">
                     {latest.value}
-                    {kri.unit && <span className="ml-1 text-base text-muted-foreground">{kri.unit}</span>}
+                    {kri.unit && (
+                      <span className="ml-1 text-base text-muted-foreground">{kri.unit}</span>
+                    )}
                   </span>
                   <span className="text-xs text-muted-foreground">
                     {formatDateTime(latest.calculatedAt)}
@@ -187,7 +224,7 @@ export default function KRIDetailPage() {
             Tendencia
           </div>
           <KRITimelineChart
-            history={kri.history}
+            history={histItems}
             greenMax={kri.greenMax}
             yellowMax={kri.yellowMax}
             unit={kri.unit}
@@ -197,13 +234,69 @@ export default function KRIDetailPage() {
 
       <Card>
         <CardContent className="p-0">
-          <div className="flex items-center gap-2 border-b px-4 py-3 text-sm font-semibold text-foreground">
-            <Calendar className="size-4" />
-            Mediciones registradas ({kri.history.length})
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3">
+            <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+              <Calendar className="size-4" />
+              Mediciones registradas ({histTotal})
+              {hist?.truncated && (
+                <span className="text-xs font-normal text-muted-foreground">
+                  · mostrando las {histItems.length} más recientes
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-end gap-2 text-xs">
+              <div>
+                <Label htmlFor="hist-from" className="text-xs">
+                  Desde
+                </Label>
+                <Input
+                  id="hist-from"
+                  type="date"
+                  value={histFrom}
+                  max={histTo || undefined}
+                  onChange={(e) => setHistFrom(e.target.value)}
+                  className="h-8 w-[150px]"
+                />
+              </div>
+              <div>
+                <Label htmlFor="hist-to" className="text-xs">
+                  Hasta
+                </Label>
+                <Input
+                  id="hist-to"
+                  type="date"
+                  value={histTo}
+                  min={histFrom || undefined}
+                  onChange={(e) => setHistTo(e.target.value)}
+                  className="h-8 w-[150px]"
+                />
+              </div>
+              {(histFrom || histTo) && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-8"
+                  onClick={() => {
+                    setHistFrom('');
+                    setHistTo('');
+                  }}
+                >
+                  Limpiar
+                </Button>
+              )}
+              {histLoading && <Loader2 className="size-4 animate-spin text-muted-foreground" />}
+            </div>
           </div>
-          {kri.history.length === 0 ? (
+          {histError && (
+            <div className="px-4 pt-3">
+              <ErrorMessage message={histError} />
+            </div>
+          )}
+          {histItems.length === 0 ? (
             <div className="py-8 text-center text-sm text-muted-foreground">
-              Aún no hay mediciones registradas
+              {histFrom || histTo
+                ? 'Sin mediciones en el rango seleccionado'
+                : 'Aún no hay mediciones registradas'}
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -211,17 +304,25 @@ export default function KRIDetailPage() {
                 <thead>
                   <tr className="border-b bg-muted/30">
                     <th className="px-4 py-2 text-left font-medium text-muted-foreground">Fecha</th>
-                    <th className="px-4 py-2 text-right font-medium text-muted-foreground">Valor</th>
-                    <th className="px-4 py-2 text-left font-medium text-muted-foreground">Status</th>
+                    <th className="px-4 py-2 text-right font-medium text-muted-foreground">
+                      Valor
+                    </th>
+                    <th className="px-4 py-2 text-left font-medium text-muted-foreground">
+                      Status
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
-                  {kri.history.map((m: KRIMeasurement) => (
+                  {histItems.map((m: KRIMeasurement) => (
                     <tr key={m.id} className="border-b last:border-b-0">
-                      <td className="px-4 py-2 text-foreground">{formatDateTime(m.calculatedAt)}</td>
+                      <td className="px-4 py-2 text-foreground">
+                        {formatDateTime(m.calculatedAt)}
+                      </td>
                       <td className="px-4 py-2 text-right tabular-nums text-foreground">
                         {m.value}
-                        {kri.unit && <span className="ml-1 text-xs text-muted-foreground">{kri.unit}</span>}
+                        {kri.unit && (
+                          <span className="ml-1 text-xs text-muted-foreground">{kri.unit}</span>
+                        )}
                       </td>
                       <td className="px-4 py-2">
                         <KRIStatusBadge status={m.status} />
@@ -243,6 +344,7 @@ export default function KRIDetailPage() {
           onSuccess={() => {
             setShowRecordModal(false);
             load();
+            void loadHistory();
           }}
         />
       )}
@@ -307,7 +409,12 @@ function MeasurementFormModal({
       <div className="w-full max-w-md rounded-xl border bg-card p-6 shadow-lg">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-lg font-semibold text-foreground">Registrar Medición</h2>
-          <button onClick={onClose} className="text-muted-foreground hover:text-foreground" aria-label="Cerrar">
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-muted-foreground hover:text-foreground"
+            aria-label="Cerrar"
+          >
             <X className="size-5" />
           </button>
         </div>
@@ -335,15 +442,26 @@ function MeasurementFormModal({
             <Label htmlFor="calculatedAt">
               Fecha de medición <span className="text-muted-foreground">(opcional)</span>
             </Label>
-            <Input id="calculatedAt" type="datetime-local" {...register('calculatedAt')} className="mt-1" />
+            <Input
+              id="calculatedAt"
+              type="datetime-local"
+              {...register('calculatedAt')}
+              className="mt-1"
+            />
             <p className="mt-1 text-xs text-muted-foreground">
               Si se deja vacío, se registra con la fecha actual.
             </p>
           </div>
 
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={onClose}>Cancelar</Button>
-            <Button type="submit" disabled={submitting} className="bg-[#1B3A5C] text-white hover:bg-[#1B3A5C]/90">
+            <Button type="button" variant="outline" onClick={onClose}>
+              Cancelar
+            </Button>
+            <Button
+              type="submit"
+              disabled={submitting}
+              className="bg-[#1B3A5C] text-white hover:bg-[#1B3A5C]/90"
+            >
               {submitting && <Loader2 className="size-4 animate-spin" />}
               Registrar
             </Button>
@@ -356,9 +474,12 @@ function MeasurementFormModal({
 
 function ModalBackdrop({ children, onClose }: { children: React.ReactNode; onClose: () => void }) {
   return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: Backdrop de modal: el clic fuera es atajo de mouse; el cierre por teclado está en los botones Cancelar/Cerrar del diálogo
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       role="dialog"
       aria-modal="true"
     >

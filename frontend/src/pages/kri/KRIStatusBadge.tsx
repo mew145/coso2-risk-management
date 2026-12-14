@@ -1,9 +1,9 @@
 import type { KRIStatus } from '../../types/index.js';
 
 const STATUS_LABELS: Record<KRIStatus, string> = {
-  GREEN: 'Verde',
-  YELLOW: 'Amarillo',
-  RED: 'Rojo',
+  GREEN: 'Normal',
+  YELLOW: 'Alerta',
+  RED: 'Crítico',
 };
 
 const STATUS_COLORS: Record<KRIStatus, string> = {
@@ -18,7 +18,13 @@ const DOT_COLORS: Record<KRIStatus, string> = {
   RED: 'bg-red-500',
 };
 
-export function KRIStatusBadge({ status, showLabel = true }: { status: KRIStatus; showLabel?: boolean }) {
+export function KRIStatusBadge({
+  status,
+  showLabel = true,
+}: {
+  status: KRIStatus;
+  showLabel?: boolean;
+}) {
   return (
     <span
       className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${STATUS_COLORS[status]}`}

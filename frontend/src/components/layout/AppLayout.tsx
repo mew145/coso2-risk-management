@@ -1,9 +1,9 @@
-import { Component, useState } from 'react';
+import { useNotifications } from '@hooks/useNotifications';
 import type { ErrorInfo, ReactNode } from 'react';
+import { Component, useState } from 'react';
 import { Outlet } from 'react-router-dom';
 import { Header } from './Header';
 import { Sidebar } from './Sidebar';
-import { useNotifications } from '@hooks/useNotifications';
 
 function NotificationsInit() {
   useNotifications();
@@ -33,6 +33,7 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | 
           </p>
           <p className="text-sm text-[var(--ds-fg-muted)]">{this.state.error.message}</p>
           <button
+            type="button"
             onClick={() => this.setState({ error: null })}
             className="rounded-lg bg-[var(--ds-accent)] px-4 py-2 text-sm font-medium text-[var(--ds-accent-fg)] hover:opacity-90 transition-opacity"
           >
@@ -58,10 +59,7 @@ export function AppLayout() {
         <Sidebar collapsed={collapsed} onToggle={() => setCollapsed((c) => !c)} />
         <div className="flex flex-1 flex-col overflow-hidden min-w-0">
           <Header />
-          <main
-            className="flex-1 overflow-y-auto"
-            style={{ padding: '24px 32px 48px' }}
-          >
+          <main className="flex-1 overflow-y-auto" style={{ padding: '24px 32px 48px' }}>
             <ErrorBoundary>
               <Outlet />
             </ErrorBoundary>

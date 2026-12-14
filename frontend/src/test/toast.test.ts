@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeEach } from 'vitest';
-import { toast, subscribeToasts } from '@lib/toast';
+import { subscribeToasts, toast } from '@lib/toast';
+import { beforeEach, describe, expect, it } from 'vitest';
 
 describe('toast store', () => {
   let captured: Array<{ id: number; message: string }> = [];

@@ -1,32 +1,30 @@
-import { useCallback, useEffect, useState } from 'react';
-import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
-import { Loader2, Plus, Pencil, Trash2, X, Eye } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
-import { api } from '@lib/api';
-import { useAuthStore } from '@stores/authStore';
-import { Button } from '@components/ui/button';
-import { Input } from '@components/ui/input';
-import { Label } from '@components/ui/label';
-import { LoadingSpinner } from '@components/shared/LoadingSpinner';
 import { ErrorMessage } from '@components/shared/ErrorMessage';
-import { PageHead } from '@components/ui/PageHead';
+import { LoadingSpinner } from '@components/shared/LoadingSpinner';
+import { Button } from '@components/ui/button';
 import { FilterBar } from '@components/ui/FilterBar';
+import { Input } from '@components/ui/input';
 import { KpiCard } from '@components/ui/KpiCard';
 import { KriGauge } from '@components/ui/KriGauge';
-import { KRIStatusBadge } from './KRIStatusBadge';
+import { Label } from '@components/ui/label';
+import { PageHead } from '@components/ui/PageHead';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { useProjectComponents } from '@hooks/useProjectComponents';
+import { api } from '@lib/api';
+import { useAuthStore } from '@stores/authStore';
+import { Eye, Loader2, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { useNavigate } from 'react-router-dom';
+import { z } from 'zod';
 import type {
   ApiResponse,
-  PaginatedResult,
-  KRI,
-  KRIStatus,
-  KRIFrequency,
   AuditProject,
-  QuestionnaireTemplateSummary,
-  QuestionnaireTemplateDetail,
-  ComponentNode,
+  KRI,
+  KRIFrequency,
+  KRIStatus,
+  PaginatedResult,
 } from '../../types/index.js';
+import { KRIStatusBadge } from './KRIStatusBadge';
 
 const PAGE_SIZE = 25;
 const FREQUENCIES: KRIFrequency[] = ['DIARIA', 'SEMANAL', 'MENSUAL', 'TRIMESTRAL', 'ANUAL'];
@@ -38,12 +36,17 @@ const FREQ_LABELS: Record<KRIFrequency, string> = {
   ANUAL: 'Anual',
 };
 const STATUSES: KRIStatus[] = ['GREEN', 'YELLOW', 'RED'];
-const STATUS_LABEL: Record<KRIStatus, string> = { GREEN: 'Verde', YELLOW: 'Amarillo', RED: 'Rojo' };
+const STATUS_LABEL: Record<KRIStatus, string> = {
+  GREEN: 'Normal',
+  YELLOW: 'Alerta',
+  RED: 'Crítico',
+};
 
 const kriSchema = z
   .object({
     projectId: z.string().uuid('Seleccione un proyecto'),
     componentId: z.string().uuid('Seleccione un componente'),
+    riskId: z.string().uuid().optional().or(z.literal('')),
     name: z.string().min(1, 'El nombre es requerido').max(200),
     description: z.string().max(1000).optional().or(z.literal('')),
     formula: z.string().min(1, 'La fórmula es requerida').max(500),
@@ -78,40 +81,48 @@ export default function KRIsPage() {
 
   const [projects, setProjects] = useState<AuditProject[]>([]);
   const [statusCounts, setStatusCounts] = useState<Partial<Record<KRIStatus, number>>>({});
+  const [kriTotal, setKriTotal] = useState(0);
+  const [sinMedicion, setSinMedicion] = useState(0);
 
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [editingKri, setEditingKri] = useState<KRI | null>(null);
   const [deletingKri, setDeletingKri] = useState<KRI | null>(null);
 
   useEffect(() => {
-    api.get<ApiResponse<PaginatedResult<AuditProject>>>('/projects?limit=100')
-      .then((r) => { if (r.data.success && r.data.data) setProjects(r.data.data.items); })
+    api
+      .get<ApiResponse<PaginatedResult<AuditProject>>>('/projects?limit=100')
+      .then((r) => {
+        if (r.data.success && r.data.data) setProjects(r.data.data.items);
+      })
       .catch(() => {});
   }, []);
 
-  const fetchKris = useCallback(async (cursor?: string) => {
-    setLoading(true);
-    setError(null);
-    try {
-      const params = new URLSearchParams();
-      if (cursor) params.set('cursor', cursor);
-      params.set('limit', String(PAGE_SIZE));
-      if (search.trim()) params.set('search', search.trim());
-      if (projectFilter) params.set('projectId', projectFilter);
-      if (statusFilter) params.set('status', statusFilter);
+  const fetchKris = useCallback(
+    async (cursor?: string) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const params = new URLSearchParams();
+        if (cursor) params.set('cursor', cursor);
+        params.set('limit', String(PAGE_SIZE));
+        if (search.trim()) params.set('search', search.trim());
+        if (projectFilter) params.set('projectId', projectFilter);
+        if (statusFilter) params.set('status', statusFilter);
 
-      const { data } = await api.get<ApiResponse<PaginatedResult<KRI>>>(`/kri?${params}`);
-      if (data.success && data.data) {
-        setKris(data.data.items);
-        setTotalCount(data.data.totalCount);
-        setNextCursor(data.data.nextCursor);
+        const { data } = await api.get<ApiResponse<PaginatedResult<KRI>>>(`/kri?${params}`);
+        if (data.success && data.data) {
+          setKris(data.data.items);
+          setTotalCount(data.data.totalCount);
+          setNextCursor(data.data.nextCursor);
+        }
+      } catch {
+        setError('Error al cargar los KRIs');
+      } finally {
+        setLoading(false);
       }
-    } catch {
-      setError('Error al cargar los KRIs');
-    } finally {
-      setLoading(false);
-    }
-  }, [search, projectFilter, statusFilter]);
+    },
+    [search, projectFilter, statusFilter],
+  );
 
   useEffect(() => {
     setCursors([undefined]);
@@ -119,20 +130,28 @@ export default function KRIsPage() {
     fetchKris();
   }, [fetchKris]);
 
-  // Status counts for KPI cards
+  // Status counts for KPI cards — endpoint dedicado (cuenta sobre TODOS los KRIs)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `kris` es disparador intencional: recalcula los conteos del KPI cada vez que se recarga la lista
   useEffect(() => {
-    const base = projectFilter ? `?projectId=${projectFilter}&limit=1` : '?limit=1';
-    Promise.all(
-      STATUSES.map((s) =>
-        api.get<ApiResponse<PaginatedResult<KRI>>>(`/kri${base}&status=${s}`)
-          .then((r) => ({ s, count: r.data.data?.totalCount ?? 0 }))
-          .catch(() => ({ s, count: 0 }))
-      )
-    ).then((results) => {
-      const counts: Partial<Record<KRIStatus, number>> = {};
-      for (const { s, count } of results) counts[s] = count;
-      setStatusCounts(counts);
-    });
+    const qs = projectFilter ? `?projectId=${projectFilter}` : '';
+    api
+      .get<
+        ApiResponse<{
+          total: number;
+          GREEN: number;
+          YELLOW: number;
+          RED: number;
+          SIN_MEDICION: number;
+        }>
+      >(`/kri/stats${qs}`)
+      .then((r) => {
+        const d = r.data.data;
+        if (!d) return;
+        setStatusCounts({ GREEN: d.GREEN, YELLOW: d.YELLOW, RED: d.RED });
+        setKriTotal(d.total);
+        setSinMedicion(d.SIN_MEDICION);
+      })
+      .catch(() => {});
   }, [projectFilter, kris]);
 
   const goNextPage = () => {
@@ -158,7 +177,10 @@ export default function KRIsPage() {
       setDeletingKri(null);
       fetchKris(cursors[currentPage]);
     } catch (err: unknown) {
-      setError((err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? 'Error al eliminar');
+      setError(
+        (err as { response?: { data?: { message?: string } } })?.response?.data?.message ??
+          'Error al eliminar',
+      );
       setDeletingKri(null);
     }
   };
@@ -195,19 +217,19 @@ export default function KRIsPage() {
 
       {/* KPI cards */}
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <KpiCard label="Total KRIs" value={totalCount} />
+        <KpiCard label="Total KRIs" value={kriTotal} />
         <KpiCard
-          label="En verde"
+          label="Normal"
           value={statusCounts['GREEN'] ?? 0}
           valueColor="var(--color-status-green)"
         />
         <KpiCard
-          label="En amarillo"
+          label="Alerta"
           value={statusCounts['YELLOW'] ?? 0}
           valueColor="var(--color-status-yellow)"
         />
         <KpiCard
-          label="En rojo"
+          label="Crítico"
           value={statusCounts['RED'] ?? 0}
           valueColor={(statusCounts['RED'] ?? 0) > 0 ? 'var(--color-status-red)' : undefined}
         />
@@ -233,7 +255,9 @@ export default function KRIsPage() {
         >
           <option value="">Todos los proyectos</option>
           {projects.map((p) => (
-            <option key={p.id} value={p.id}>{p.name}</option>
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
           ))}
         </select>
       </div>
@@ -287,18 +311,27 @@ export default function KRIsPage() {
                           {!k.isActive && (
                             <span
                               className="ml-2 rounded-full px-1.5 py-0.5 text-[11px]"
-                              style={{ background: 'var(--ds-bg-sunken)', color: 'var(--ds-fg-muted)' }}
+                              style={{
+                                background: 'var(--ds-bg-sunken)',
+                                color: 'var(--ds-fg-muted)',
+                              }}
                             >
                               inactivo
                             </span>
                           )}
                         </div>
                         {k.component?.name && (
-                          <div className="text-[11.5px] text-[var(--ds-fg-subtle)]">{k.component.name}</div>
+                          <div className="text-[11.5px] text-[var(--ds-fg-subtle)]">
+                            {k.component.name}
+                          </div>
                         )}
                       </td>
-                      <td className="px-4 py-3 text-[var(--ds-fg-muted)]">{k.project?.name ?? '—'}</td>
-                      <td className="px-4 py-3 text-[var(--ds-fg-muted)]">{FREQ_LABELS[k.frequency]}</td>
+                      <td className="px-4 py-3 text-[var(--ds-fg-muted)]">
+                        {k.project?.name ?? '—'}
+                      </td>
+                      <td className="px-4 py-3 text-[var(--ds-fg-muted)]">
+                        {FREQ_LABELS[k.frequency]}
+                      </td>
                       <td className="px-4 py-3">
                         {k.latestMeasurement ? (
                           <KriGauge
@@ -309,14 +342,20 @@ export default function KRIsPage() {
                             status={status}
                           />
                         ) : (
-                          <span className="text-[12px] text-[var(--ds-fg-subtle)]">Sin medición</span>
+                          <span className="text-[12px] text-[var(--ds-fg-subtle)]">
+                            Sin medición
+                          </span>
                         )}
                       </td>
                       <td className="px-4 py-3 text-right font-semibold tabular-nums text-[var(--ds-fg)]">
                         {k.latestMeasurement ? (
                           <>
                             {value}
-                            {k.unit && <span className="ml-1 text-[11.5px] font-normal text-[var(--ds-fg-muted)]">{k.unit}</span>}
+                            {k.unit && (
+                              <span className="ml-1 text-[11.5px] font-normal text-[var(--ds-fg-muted)]">
+                                {k.unit}
+                              </span>
+                            )}
                           </>
                         ) : (
                           <span className="font-normal text-[var(--ds-fg-muted)]">—</span>
@@ -332,6 +371,7 @@ export default function KRIsPage() {
                       <td className="px-4 py-3">
                         <div className="flex items-center justify-end gap-1">
                           <button
+                            type="button"
                             title="Ver detalle"
                             onClick={() => navigate(`/kri/${k.id}`)}
                             className="rounded-md p-1.5 text-[var(--ds-fg-muted)] hover:bg-[var(--ds-hover)] hover:text-[var(--ds-fg)] transition-colors"
@@ -341,6 +381,7 @@ export default function KRIsPage() {
                           {canManage && (
                             <>
                               <button
+                                type="button"
                                 title="Editar"
                                 onClick={() => setEditingKri(k)}
                                 className="rounded-md p-1.5 text-[var(--ds-fg-muted)] hover:bg-[var(--ds-hover)] hover:text-[var(--ds-fg)] transition-colors"
@@ -348,6 +389,7 @@ export default function KRIsPage() {
                                 <Pencil className="size-4" />
                               </button>
                               <button
+                                type="button"
                                 title="Eliminar"
                                 onClick={() => setDeletingKri(k)}
                                 className="rounded-md p-1.5 hover:bg-[var(--ds-hover)] transition-colors"
@@ -376,8 +418,22 @@ export default function KRIsPage() {
               Página {currentPage + 1} de {totalPages || 1}
             </span>
             <div className="flex gap-2">
-              <Button variant="outline" size="sm" onClick={goPrevPage} disabled={currentPage === 0 || loading}>Anterior</Button>
-              <Button variant="outline" size="sm" onClick={goNextPage} disabled={!nextCursor || loading}>Siguiente</Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={goPrevPage}
+                disabled={currentPage === 0 || loading}
+              >
+                Anterior
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={goNextPage}
+                disabled={!nextCursor || loading}
+              >
+                Siguiente
+              </Button>
             </div>
           </div>
         )}
@@ -436,15 +492,23 @@ function KRIFormModal({
   const isEdit = !!kri;
   const [submitting, setSubmitting] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
-  const [components, setComponents] = useState<{ id: string; name: string }[]>([]);
-  const [loadingComponents, setLoadingComponents] = useState(false);
+  const [projectRisks, setProjectRisks] = useState<
+    { id: string; description: string; riskLevel: string }[]
+  >([]);
 
-  const { register, handleSubmit, setValue, watch, formState: { errors } } = useForm<KRIInput>({
+  const {
+    register,
+    handleSubmit,
+    setValue,
+    watch,
+    formState: { errors },
+  } = useForm<KRIInput>({
     resolver: zodResolver(kriSchema),
     defaultValues: kri
       ? {
           projectId: kri.projectId,
           componentId: kri.componentId,
+          riskId: kri.riskId ?? '',
           name: kri.name,
           description: kri.description ?? '',
           formula: kri.formula,
@@ -459,32 +523,46 @@ function KRIFormModal({
 
   const projectId = watch('projectId');
 
+  // Componentes COSO del proyecto seleccionado (fallback: todos los templates activos)
+  const { groups: componentGroups, loading: loadingComponents } = useProjectComponents(
+    projectId || undefined,
+  );
+  const currentComponentId = watch('componentId');
+  const componentIds = new Set(componentGroups.flatMap((g) => g.components.map((c) => c.id)));
+  // Al cambiar de proyecto, limpiar un componente que ya no corresponde (salvo el original al editar)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Debe correr solo al cambiar los componentes del proyecto; incluir el componentId actual borraría la selección del usuario
   useEffect(() => {
-    (async () => {
-      setLoadingComponents(true);
-      try {
-        const { data } = await api.get<ApiResponse<PaginatedResult<QuestionnaireTemplateSummary>>>('/questionnaires?limit=10');
-        if (data.success && data.data && data.data.items.length > 0) {
-          const firstCode = data.data.items[0]?.formCode;
-          if (!firstCode) return;
-          const { data: detail } = await api.get<ApiResponse<QuestionnaireTemplateDetail>>(`/questionnaires/${firstCode}`);
-          if (detail.success && detail.data) {
-            setComponents((detail.data.components as ComponentNode[]).map((c) => ({ id: c.id, name: c.name })));
-          }
-        }
-      } catch {
-        // silent
-      } finally {
-        setLoadingComponents(false);
-      }
-    })();
-  }, []);
+    if (loadingComponents || !currentComponentId) return;
+    if (
+      componentGroups.length > 0 &&
+      !componentIds.has(currentComponentId) &&
+      currentComponentId !== kri?.componentId
+    ) {
+      setValue('componentId', '');
+    }
+  }, [componentGroups, loadingComponents]);
 
   useEffect(() => {
     if (!kri && !projectId && projects.length === 1 && projects[0]) {
       setValue('projectId', projects[0].id);
     }
   }, [projects, kri, projectId, setValue]);
+
+  // Ciclo COSO — riesgos del proyecto para vincular (opcional)
+  useEffect(() => {
+    if (!projectId) {
+      setProjectRisks([]);
+      return;
+    }
+    api
+      .get<ApiResponse<PaginatedResult<{ id: string; description: string; riskLevel: string }>>>(
+        `/risks?projectId=${projectId}&limit=100`,
+      )
+      .then((r) => {
+        if (r.data.success && r.data.data) setProjectRisks(r.data.data.items);
+      })
+      .catch(() => setProjectRisks([]));
+  }, [projectId]);
 
   const onSubmit = async (dto: KRIInput) => {
     setSubmitting(true);
@@ -504,20 +582,36 @@ function KRIFormModal({
       if (isEdit) {
         const { projectId: _pid, ...updatePayload } = payload;
         void _pid;
-        await api.put(`/kri/${kri.id}`, { ...updatePayload, isActive: dto.isActive });
+        // riskId: '' → null (desvincular); valor → vincular
+        await api.put(`/kri/${kri.id}`, {
+          ...updatePayload,
+          riskId: dto.riskId || null,
+          isActive: dto.isActive,
+        });
       } else {
-        await api.post('/kri', payload);
+        await api.post('/kri', { ...payload, ...(dto.riskId ? { riskId: dto.riskId } : {}) });
       }
       onSuccess();
     } catch (err: unknown) {
-      const resp = (err as { response?: { data?: { message?: string; errors?: { field?: string; message: string }[] } } })?.response?.data;
-      setApiError(resp?.errors?.map((e) => e.field ? `${e.field}: ${e.message}` : e.message).join(', ') ?? resp?.message ?? 'Error al guardar');
+      const resp = (
+        err as {
+          response?: {
+            data?: { message?: string; errors?: { field?: string; message: string }[] };
+          };
+        }
+      )?.response?.data;
+      setApiError(
+        resp?.errors?.map((e) => (e.field ? `${e.field}: ${e.message}` : e.message)).join(', ') ??
+          resp?.message ??
+          'Error al guardar',
+      );
     } finally {
       setSubmitting(false);
     }
   };
 
-  const selectCls = 'mt-1 flex h-9 w-full rounded-lg border px-3 py-1 text-[13px] bg-card text-[var(--ds-fg)] outline-none focus:ring-2 focus:ring-[var(--ds-primary)] disabled:opacity-60';
+  const selectCls =
+    'mt-1 flex h-9 w-full rounded-lg border px-3 py-1 text-[13px] bg-card text-[var(--ds-fg)] outline-none focus:ring-2 focus:ring-[var(--ds-primary)] disabled:opacity-60';
 
   return (
     <ModalBackdrop onClose={onClose}>
@@ -526,8 +620,15 @@ function KRIFormModal({
         style={{ borderColor: 'var(--ds-border)' }}
       >
         <div className="mb-5 flex items-center justify-between">
-          <h2 className="text-[16px] font-semibold text-[var(--ds-fg)]">{isEdit ? 'Editar KRI' : 'Nuevo KRI'}</h2>
-          <button onClick={onClose} className="rounded-md p-1 text-[var(--ds-fg-muted)] hover:text-[var(--ds-fg)]" aria-label="Cerrar">
+          <h2 className="text-[16px] font-semibold text-[var(--ds-fg)]">
+            {isEdit ? 'Editar KRI' : 'Nuevo KRI'}
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-md p-1 text-[var(--ds-fg-muted)] hover:text-[var(--ds-fg)]"
+            aria-label="Cerrar"
+          >
             <X className="size-5" />
           </button>
         </div>
@@ -538,26 +639,93 @@ function KRIFormModal({
           <div className="grid grid-cols-2 gap-4">
             <div>
               <Label htmlFor="projectId">Proyecto *</Label>
-              <select id="projectId" {...register('projectId')} disabled={isEdit} className={selectCls} style={{ borderColor: 'var(--ds-border)' }}>
+              <select
+                id="projectId"
+                {...register('projectId')}
+                disabled={isEdit}
+                className={selectCls}
+                style={{ borderColor: 'var(--ds-border)' }}
+              >
                 <option value="">Seleccione...</option>
-                {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
               </select>
-              {errors.projectId && <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">{errors.projectId.message}</p>}
+              {errors.projectId && (
+                <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">
+                  {errors.projectId.message}
+                </p>
+              )}
             </div>
             <div>
               <Label htmlFor="componentId">Componente COSO *</Label>
-              <select id="componentId" {...register('componentId')} className={selectCls} style={{ borderColor: 'var(--ds-border)' }}>
+              <select
+                id="componentId"
+                {...register('componentId')}
+                className={selectCls}
+                style={{ borderColor: 'var(--ds-border)' }}
+              >
                 <option value="">{loadingComponents ? 'Cargando...' : 'Seleccione...'}</option>
-                {components.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                {kri?.componentId && !componentIds.has(kri.componentId) && (
+                  <option value={kri.componentId}>
+                    {kri.component?.name ?? 'Componente actual'}
+                  </option>
+                )}
+                {componentGroups.map((g) => (
+                  <optgroup key={g.formCode} label={`${g.formCode} — ${g.templateName}`}>
+                    {g.components.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
               </select>
-              {errors.componentId && <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">{errors.componentId.message}</p>}
+              {errors.componentId && (
+                <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">
+                  {errors.componentId.message}
+                </p>
+              )}
             </div>
+          </div>
+
+          {/* Ciclo COSO — vincular a un riesgo (opcional) */}
+          <div>
+            <Label htmlFor="riskId">Riesgo monitoreado (opcional)</Label>
+            <select
+              id="riskId"
+              {...register('riskId')}
+              className={selectCls}
+              style={{ borderColor: 'var(--ds-border)' }}
+            >
+              <option value="">Sin vincular</option>
+              {projectRisks.map((r) => (
+                <option key={r.id} value={r.id}>
+                  [{r.riskLevel}] {r.description.slice(0, 70)}
+                  {r.description.length > 70 ? '…' : ''}
+                </option>
+              ))}
+            </select>
+            <p className="mt-1 text-[11px] text-[var(--ds-fg-subtle)]">
+              Vincula este KRI al riesgo que monitorea (cierra el ciclo riesgo → indicador).
+            </p>
           </div>
 
           <div>
             <Label htmlFor="name">Nombre *</Label>
-            <Input id="name" {...register('name')} className="mt-1" placeholder="Ej: Tasa de incidentes por mes" />
-            {errors.name && <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">{errors.name.message}</p>}
+            <Input
+              id="name"
+              {...register('name')}
+              className="mt-1"
+              placeholder="Ej: Tasa de incidentes por mes"
+            />
+            {errors.name && (
+              <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">
+                {errors.name.message}
+              </p>
+            )}
           </div>
 
           <div>
@@ -574,48 +742,105 @@ function KRIFormModal({
           <div className="grid grid-cols-2 gap-4">
             <div>
               <Label htmlFor="formula">Fórmula *</Label>
-              <Input id="formula" {...register('formula')} className="mt-1" placeholder="Ej: (incidentes / usuarios) * 100" />
-              {errors.formula && <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">{errors.formula.message}</p>}
+              <Input
+                id="formula"
+                {...register('formula')}
+                className="mt-1"
+                placeholder="Ej: (incidentes / usuarios) * 100"
+              />
+              {errors.formula && (
+                <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">
+                  {errors.formula.message}
+                </p>
+              )}
             </div>
             <div>
               <Label htmlFor="unit">Unidad</Label>
-              <Input id="unit" {...register('unit')} className="mt-1" placeholder="%, horas, Bs..." />
+              <Input
+                id="unit"
+                {...register('unit')}
+                className="mt-1"
+                placeholder="%, horas, Bs..."
+              />
             </div>
           </div>
 
           <div className="grid grid-cols-3 gap-4">
             <div>
               <Label htmlFor="frequency">Frecuencia *</Label>
-              <select id="frequency" {...register('frequency')} className={selectCls} style={{ borderColor: 'var(--ds-border)' }}>
-                {FREQUENCIES.map((f) => <option key={f} value={f}>{FREQ_LABELS[f]}</option>)}
+              <select
+                id="frequency"
+                {...register('frequency')}
+                className={selectCls}
+                style={{ borderColor: 'var(--ds-border)' }}
+              >
+                {FREQUENCIES.map((f) => (
+                  <option key={f} value={f}>
+                    {FREQ_LABELS[f]}
+                  </option>
+                ))}
               </select>
             </div>
             <div>
-              <Label htmlFor="greenMax">Umbral verde (≤) *</Label>
-              <Input id="greenMax" type="number" step="any" {...register('greenMax')} className="mt-1" />
-              {errors.greenMax && <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">{errors.greenMax.message}</p>}
+              <Label htmlFor="greenMax">Umbral Normal (≤) *</Label>
+              <Input
+                id="greenMax"
+                type="number"
+                step="any"
+                {...register('greenMax')}
+                className="mt-1"
+              />
+              {errors.greenMax && (
+                <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">
+                  {errors.greenMax.message}
+                </p>
+              )}
             </div>
             <div>
-              <Label htmlFor="yellowMax">Umbral amarillo (≤) *</Label>
-              <Input id="yellowMax" type="number" step="any" {...register('yellowMax')} className="mt-1" />
-              {errors.yellowMax && <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">{errors.yellowMax.message}</p>}
+              <Label htmlFor="yellowMax">Umbral Alerta (≤) *</Label>
+              <Input
+                id="yellowMax"
+                type="number"
+                step="any"
+                {...register('yellowMax')}
+                className="mt-1"
+              />
+              {errors.yellowMax && (
+                <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">
+                  {errors.yellowMax.message}
+                </p>
+              )}
             </div>
           </div>
 
           <p className="text-[11.5px] text-[var(--ds-fg-muted)]">
-            Valor ≤ umbral verde → verde · valor ≤ umbral amarillo → amarillo · valor &gt; umbral amarillo → rojo
+            Valor ≤ umbral Normal → Normal · valor ≤ umbral Alerta → Alerta · valor &gt; umbral
+            Alerta → Crítico
           </p>
 
           {isEdit && (
             <div className="flex items-center gap-2">
-              <input id="isActive" type="checkbox" {...register('isActive')} className="size-4 rounded" />
-              <Label htmlFor="isActive" className="cursor-pointer">KRI activo</Label>
+              <input
+                id="isActive"
+                type="checkbox"
+                {...register('isActive')}
+                className="size-4 rounded"
+              />
+              <Label htmlFor="isActive" className="cursor-pointer">
+                KRI activo
+              </Label>
             </div>
           )}
 
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={onClose}>Cancelar</Button>
-            <Button type="submit" disabled={submitting} className="bg-[var(--ds-primary)] text-white hover:opacity-90">
+            <Button type="button" variant="outline" onClick={onClose}>
+              Cancelar
+            </Button>
+            <Button
+              type="submit"
+              disabled={submitting}
+              className="bg-[var(--ds-primary)] text-white hover:opacity-90"
+            >
               {submitting && <Loader2 className="size-4 animate-spin" />}
               {isEdit ? 'Guardar Cambios' : 'Crear KRI'}
             </Button>
@@ -629,20 +854,40 @@ function KRIFormModal({
 // ─── Confirm + Backdrop ───────────────────────────────────────────────────────
 
 function ConfirmModal({
-  title, message, confirmLabel, onConfirm, onCancel,
+  title,
+  message,
+  confirmLabel,
+  onConfirm,
+  onCancel,
 }: {
-  title: string; message: string; confirmLabel: string;
-  onConfirm: () => void; onCancel: () => void;
+  title: string;
+  message: string;
+  confirmLabel: string;
+  onConfirm: () => void;
+  onCancel: () => void;
 }) {
   const [loading, setLoading] = useState(false);
   return (
     <ModalBackdrop onClose={onCancel}>
-      <div className="w-full max-w-md rounded-xl border bg-card p-6 shadow-xl" style={{ borderColor: 'var(--ds-border)' }}>
+      <div
+        className="w-full max-w-md rounded-xl border bg-card p-6 shadow-xl"
+        style={{ borderColor: 'var(--ds-border)' }}
+      >
         <h2 className="text-[16px] font-semibold text-[var(--ds-fg)]">{title}</h2>
         <p className="mt-2 text-[13px] text-[var(--ds-fg-muted)]">{message}</p>
         <div className="mt-6 flex justify-end gap-2">
-          <Button variant="outline" onClick={onCancel}>Cancelar</Button>
-          <Button variant="destructive" onClick={async () => { setLoading(true); await onConfirm(); setLoading(false); }} disabled={loading}>
+          <Button variant="outline" onClick={onCancel}>
+            Cancelar
+          </Button>
+          <Button
+            variant="destructive"
+            onClick={async () => {
+              setLoading(true);
+              await onConfirm();
+              setLoading(false);
+            }}
+            disabled={loading}
+          >
             {loading && <Loader2 className="size-4 animate-spin" />}
             {confirmLabel}
           </Button>
@@ -654,10 +899,14 @@ function ConfirmModal({
 
 function ModalBackdrop({ children, onClose }: { children: React.ReactNode; onClose: () => void }) {
   return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: Backdrop de modal: el clic fuera es atajo de mouse; el cierre por teclado está en los botones Cancelar/Cerrar del diálogo
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
-      role="dialog" aria-modal="true"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      role="dialog"
+      aria-modal="true"
     >
       {children}
     </div>

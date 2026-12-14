@@ -1,3 +1,7 @@
+import { hasRole, ROUTE_ROLES, type RouteRoleKey } from '@lib/roles';
+import { cn, resolveAvatarUrl } from '@lib/utils';
+import { useAuthStore } from '@stores/authStore';
+import { useNotificationStore } from '@stores/notificationStore';
 import {
   BarChart3,
   Bell,
@@ -7,41 +11,60 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardList,
+  ClipboardX,
+  FileStack,
   FileText,
   FolderOpen,
+  Layers3,
   LayoutDashboard,
   Settings,
   ShieldAlert,
+  ShieldCheck,
   Users,
 } from 'lucide-react';
 import { NavLink, useNavigate } from 'react-router-dom';
-import { cn, resolveAvatarUrl } from '@lib/utils';
-import { useAuthStore } from '@stores/authStore';
-import { useNotificationStore } from '@stores/notificationStore';
 
 interface SidebarProps {
   collapsed: boolean;
   onToggle: () => void;
 }
 
-const principalItems = [
-  { to: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
-  { to: '/clients',   icon: Building2,        label: 'Empresas' },
-  { to: '/projects',  icon: FolderOpen,       label: 'Proyectos' },
+interface NavEntry {
+  to: string;
+  icon: React.ElementType;
+  label: string;
+  /** Clave en ROUTE_ROLES (espejo de la matriz RBAC backend). */
+  access: RouteRoleKey;
+}
+
+const principalItems: NavEntry[] = [
+  { to: '/dashboard', icon: LayoutDashboard, label: 'Dashboard', access: 'dashboard' },
+  { to: '/clients', icon: Building2, label: 'Empresas', access: 'clients' },
+  { to: '/projects', icon: FolderOpen, label: 'Proyectos', access: 'projects' },
 ];
 
-const auditItems = [
-  { to: '/questionnaires', icon: BookOpen,    label: 'Cuestionarios' },
-  { to: '/risks',          icon: ShieldAlert, label: 'Riesgos' },
-  { to: '/kri',            icon: BarChart3,   label: 'KRI' },
-  { to: '/reportes',       icon: FileText,    label: 'Reportes' },
-  { to: '/notifications',  icon: Bell,        label: 'Notificaciones' },
+const auditItems: NavEntry[] = [
+  { to: '/questionnaires', icon: BookOpen, label: 'Cuestionarios', access: 'questionnaires' },
+  { to: '/cgr/deficiencias', icon: ClipboardX, label: 'Deficiencias', access: 'cgrGlobal' },
+  { to: '/cgr/muestreos', icon: Layers3, label: 'Muestreos', access: 'cgrGlobal' },
+  { to: '/risks', icon: ShieldAlert, label: 'Riesgos', access: 'risks' },
+  { to: '/erm', icon: ShieldCheck, label: 'ERM', access: 'erm' },
+  { to: '/kri', icon: BarChart3, label: 'KRI', access: 'kri' },
+  { to: '/reportes', icon: FileText, label: 'Reportes', access: 'reports' },
+  {
+    to: '/reportes/constructor',
+    icon: LayoutDashboard,
+    label: 'Constructor',
+    access: 'reportBuilder',
+  },
+  { to: '/notifications', icon: Bell, label: 'Notificaciones', access: 'notifications' },
 ];
 
-const adminItems = [
-  { to: '/admin/users',   icon: Users,         label: 'Usuarios' },
-  { to: '/admin/audit',   icon: ClipboardList, label: 'Trazabilidad' },
-  { to: '/admin/expert',  icon: Brain,         label: 'Motor Experto' },
+const adminItems: NavEntry[] = [
+  { to: '/admin/users', icon: Users, label: 'Usuarios', access: 'adminUsers' },
+  { to: '/admin/templates', icon: FileStack, label: 'Catálogo COSO', access: 'adminTemplates' },
+  { to: '/admin/audit', icon: ClipboardList, label: 'Trazabilidad', access: 'adminAudit' },
+  { to: '/admin/expert', icon: Brain, label: 'Motor Experto', access: 'adminExpert' },
 ];
 
 const bottomItems = [{ to: '/settings', icon: Settings, label: 'Configuración' }];
@@ -50,10 +73,19 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
   const { user } = useAuthStore();
   const { unreadCount } = useNotificationStore();
   const navigate = useNavigate();
-  const isAdmin = user?.role === 'ADMIN';
+  // Filtrado por rol: solo se muestran entradas que el backend autoriza al rol actual
+  const can = (item: NavEntry) => hasRole(user?.role, ROUTE_ROLES[item.access]);
+  const visiblePrincipal = principalItems.filter(can);
+  const visibleAudit = auditItems.filter(can);
+  const visibleAdmin = adminItems.filter(can);
 
   const initials = user?.fullName
-    ? user.fullName.split(' ').slice(0, 2).map((w) => w[0]).join('').toUpperCase()
+    ? user.fullName
+        .split(' ')
+        .slice(0, 2)
+        .map((w) => w[0])
+        .join('')
+        .toUpperCase()
     : '?';
 
   return (
@@ -67,29 +99,29 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
       {/* Header */}
       <div
         className={cn(
-          'flex h-[60px] items-center border-b border-[var(--ds-sidebar-border)]',
-          collapsed ? 'justify-center px-3' : 'gap-3 px-[18px]',
+          'flex h-[72px] items-center border-b border-[var(--ds-sidebar-border)]',
+          collapsed ? 'justify-center px-3' : 'gap-2.5 px-4',
         )}
       >
         <div
-          className="flex size-7 shrink-0 items-center justify-center rounded-[7px] bg-[#1B3A5C] select-none"
+          className={cn(
+            'flex shrink-0 items-center justify-center rounded-[9px] bg-[#1B3A5C] select-none',
+            'size-9',
+          )}
           aria-hidden
         >
           <img
             src="/ISOTIPO-DELTA-NEGRO.svg"
-            className="size-[18px]"
+            className="size-[23px]"
             style={{ filter: 'brightness(0) invert(1)' }}
             alt=""
           />
         </div>
         {!collapsed && (
-          <div className="flex min-w-0 flex-col leading-tight">
-            <strong className="text-[13.5px] font-semibold tracking-[-0.01em] text-[var(--ds-fg)] truncate">
+          <div className="flex min-w-0 flex-col leading-none">
+            <strong className="brand-wordmark whitespace-nowrap text-[21px] text-[var(--ds-fg)]">
               Delta Consult
             </strong>
-            <span className="text-[11px] uppercase tracking-[0.02em] text-[var(--ds-fg-subtle)]">
-              Sistema Gerencial
-            </span>
           </div>
         )}
       </div>
@@ -97,16 +129,24 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
       {/* Nav groups */}
       <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-2.5 py-3.5">
         <NavGroup label="Principal" collapsed={collapsed}>
-          {principalItems.map((item) => (
-            <NavItem key={item.to} {...item} collapsed={collapsed} />
+          {visiblePrincipal.map((item) => (
+            <NavItem
+              key={item.to}
+              to={item.to}
+              icon={item.icon}
+              label={item.label}
+              collapsed={collapsed}
+            />
           ))}
         </NavGroup>
 
         <NavGroup label="Auditoría" collapsed={collapsed}>
-          {auditItems.map((item) => (
+          {visibleAudit.map((item) => (
             <NavItem
               key={item.to}
-              {...item}
+              to={item.to}
+              icon={item.icon}
+              label={item.label}
               collapsed={collapsed}
               badge={
                 item.to === '/notifications' && unreadCount > 0
@@ -117,17 +157,29 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
           ))}
         </NavGroup>
 
-        {isAdmin && (
+        {visibleAdmin.length > 0 && (
           <NavGroup label="Administración" collapsed={collapsed}>
-            {adminItems.map((item) => (
-              <NavItem key={item.to} {...item} collapsed={collapsed} />
+            {visibleAdmin.map((item) => (
+              <NavItem
+                key={item.to}
+                to={item.to}
+                icon={item.icon}
+                label={item.label}
+                collapsed={collapsed}
+              />
             ))}
           </NavGroup>
         )}
 
         <div className="mt-auto pt-2">
           {bottomItems.map((item) => (
-            <NavItem key={item.to} {...item} collapsed={collapsed} />
+            <NavItem
+              key={item.to}
+              to={item.to}
+              icon={item.icon}
+              label={item.label}
+              collapsed={collapsed}
+            />
           ))}
         </div>
       </nav>
@@ -135,6 +187,7 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
       {/* User chip */}
       <div className="border-t border-[var(--ds-sidebar-border)] p-2.5">
         <button
+          type="button"
           onClick={() => navigate('/profile')}
           className={cn(
             'flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors',
@@ -144,9 +197,18 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
           aria-label="Mi perfil"
         >
           <div className="flex size-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[var(--brand-navy-700,#2a4d73)] to-[var(--brand-navy,#1B3A5C)] text-white text-[11.5px] font-semibold select-none border border-white/[0.08] overflow-hidden">
-            {user?.avatarUrl
-              ? <img src={resolveAvatarUrl(user.avatarUrl)} alt={initials} className="size-full object-cover" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
-              : initials}
+            {user?.avatarUrl ? (
+              <img
+                src={resolveAvatarUrl(user.avatarUrl)}
+                alt={initials}
+                className="size-full object-cover"
+                onError={(e) => {
+                  e.currentTarget.style.display = 'none';
+                }}
+              />
+            ) : (
+              initials
+            )}
           </div>
           {!collapsed && (
             <div className="min-w-0 text-left">
@@ -163,6 +225,7 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
 
       {/* Collapse toggle */}
       <button
+        type="button"
         onClick={onToggle}
         aria-label={collapsed ? 'Expandir sidebar' : 'Colapsar sidebar'}
         className="absolute -right-3 top-[72px] flex size-6 items-center justify-center rounded-full border border-[var(--ds-border)] bg-[var(--ds-bg-elev)] text-[var(--ds-fg-muted)] shadow-sm hover:text-[var(--ds-fg)] z-10"

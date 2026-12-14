@@ -62,12 +62,25 @@ export function MFVisualizer({ mfs, width = 300, height = 80 }: MFVisualizerProp
   });
 
   return (
-    <svg width={width} height={height} className="rounded border bg-slate-50">
+    <svg
+      width={width}
+      height={height}
+      className="rounded border bg-slate-50"
+      role="img"
+      aria-label="Funciones de pertenencia"
+    >
       {/* axes */}
       <line x1={PAD} y1={PAD} x2={PAD} y2={PAD + h} stroke="#d1d5db" strokeWidth={1} />
       <line x1={PAD} y1={PAD + h} x2={PAD + w} y2={PAD + h} stroke="#d1d5db" strokeWidth={1} />
       {paths.map(({ name, path, color }) => (
-        <path key={name} d={path} fill="none" stroke={color} strokeWidth={1.5} strokeLinejoin="round" />
+        <path
+          key={name}
+          d={path}
+          fill="none"
+          stroke={color}
+          strokeWidth={1.5}
+          strokeLinejoin="round"
+        />
       ))}
     </svg>
   );

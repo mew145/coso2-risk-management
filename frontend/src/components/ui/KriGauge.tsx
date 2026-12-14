@@ -6,7 +6,13 @@ interface KriGaugeProps {
   status: 'GREEN' | 'YELLOW' | 'RED';
 }
 
-export function KriGauge({ value, greenThreshold, yellowThreshold, redThreshold, status }: KriGaugeProps) {
+export function KriGauge({
+  value,
+  greenThreshold,
+  yellowThreshold,
+  redThreshold,
+  status,
+}: KriGaugeProps) {
   const total = redThreshold;
   if (total <= 0) return null;
 

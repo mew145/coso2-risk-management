@@ -1,28 +1,28 @@
-import { Bell, LogOut, ChevronRight, Moon, Sun } from 'lucide-react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useTheme } from '@hooks/useTheme';
 import { cn, resolveAvatarUrl } from '@lib/utils';
 import { useAuthStore } from '@stores/authStore';
 import { useNotificationStore } from '@stores/notificationStore';
-import { useTheme } from '@hooks/useTheme';
+import { Bell, ChevronRight, LogOut, Moon, Sun } from 'lucide-react';
+import { useLocation, useNavigate } from 'react-router-dom';
 
 /* Map route paths to breadcrumb labels in Spanish */
 const ROUTE_LABELS: Record<string, string> = {
-  dashboard:       'Dashboard',
-  clients:         'Empresas',
-  projects:        'Proyectos',
-  questionnaires:  'Cuestionarios',
-  instances:       'Instancias',
-  risks:           'Riesgos',
-  kri:             'KRI',
-  reportes:        'Reportes',
-  notifications:   'Notificaciones',
-  admin:           'Admin',
-  users:           'Usuarios',
-  audit:           'Trazabilidad',
-  expert:          'Motor Experto',
-  profile:         'Mi Perfil',
-  settings:        'Configuración',
-  diagnosis:       'Diagnóstico',
+  dashboard: 'Dashboard',
+  clients: 'Empresas',
+  projects: 'Proyectos',
+  questionnaires: 'Cuestionarios',
+  instances: 'Instancias',
+  risks: 'Riesgos',
+  kri: 'KRI',
+  reportes: 'Reportes',
+  notifications: 'Notificaciones',
+  admin: 'Admin',
+  users: 'Usuarios',
+  audit: 'Trazabilidad',
+  expert: 'Motor Experto',
+  profile: 'Mi Perfil',
+  settings: 'Configuración',
+  diagnosis: 'Diagnóstico',
 };
 
 function useBreadcrumbs() {
@@ -42,7 +42,12 @@ export function Header() {
   const crumbs = useBreadcrumbs();
 
   const initials = user?.fullName
-    ? user.fullName.split(' ').slice(0, 2).map((w) => w[0]).join('').toUpperCase()
+    ? user.fullName
+        .split(' ')
+        .slice(0, 2)
+        .map((w) => w[0])
+        .join('')
+        .toUpperCase()
     : '?';
 
   const handleLogout = async () => {
@@ -63,14 +68,13 @@ export function Header() {
       {/* Breadcrumbs */}
       <nav className="flex items-center gap-2 text-[13px] text-[var(--ds-fg-muted)] min-w-0">
         {crumbs.map((crumb, i) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: El índice es la identidad posicional del elemento (celda/posición fija)
           <span key={i} className="flex items-center gap-2">
             {i > 0 && <ChevronRight className="size-3 text-[var(--ds-fg-subtle)] shrink-0" />}
             <span
               className={cn(
                 'truncate',
-                crumb.last
-                  ? 'font-medium text-[var(--ds-fg)]'
-                  : 'text-[var(--ds-fg-muted)]',
+                crumb.last ? 'font-medium text-[var(--ds-fg)]' : 'text-[var(--ds-fg-muted)]',
               )}
             >
               {crumb.label}
@@ -102,13 +106,23 @@ export function Header() {
 
         {/* Avatar / profile */}
         <button
+          type="button"
           onClick={() => navigate('/profile')}
           aria-label="Mi perfil"
           className="flex size-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#2a4d73] to-[#1B3A5C] text-white text-[11px] font-semibold border border-white/10 hover:opacity-90 transition-opacity overflow-hidden"
         >
-          {user?.avatarUrl
-            ? <img src={resolveAvatarUrl(user.avatarUrl)} alt={initials} className="size-full object-cover" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
-            : initials}
+          {user?.avatarUrl ? (
+            <img
+              src={resolveAvatarUrl(user.avatarUrl)}
+              alt={initials}
+              className="size-full object-cover"
+              onError={(e) => {
+                e.currentTarget.style.display = 'none';
+              }}
+            />
+          ) : (
+            initials
+          )}
         </button>
 
         {/* Logout */}
@@ -120,11 +134,7 @@ export function Header() {
   );
 }
 
-function IconBtn({
-  children,
-  className,
-  ...props
-}: React.ButtonHTMLAttributes<HTMLButtonElement>) {
+function IconBtn({ children, className, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
     <button
       {...props}

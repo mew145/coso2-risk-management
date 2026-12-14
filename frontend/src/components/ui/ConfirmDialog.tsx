@@ -1,7 +1,7 @@
+import { Button } from '@components/ui/button';
+import { AlertTriangle, Loader2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, Loader2, X } from 'lucide-react';
-import { Button } from '@components/ui/button';
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -47,9 +47,12 @@ export function ConfirmDialog({
   };
 
   return createPortal(
+    // biome-ignore lint/a11y/useKeyWithClickEvents: Backdrop de modal: el clic fuera es atajo de mouse; el cierre por teclado está en los botones Cancelar/Cerrar del diálogo
     <div
       className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4"
-      onClick={(e) => { if (e.target === e.currentTarget && !loading) onCancel(); }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !loading) onCancel();
+      }}
       role="dialog"
       aria-modal="true"
       aria-labelledby="confirm-title"
@@ -69,10 +72,15 @@ export function ConfirmDialog({
             </div>
           )}
           <div className="flex-1 min-w-0">
-            <h2 id="confirm-title" className="text-[15px] font-semibold text-[var(--ds-fg)]">{title}</h2>
-            <p id="confirm-message" className="mt-1.5 text-[13px] text-[var(--ds-fg-muted)]">{message}</p>
+            <h2 id="confirm-title" className="text-[15px] font-semibold text-[var(--ds-fg)]">
+              {title}
+            </h2>
+            <p id="confirm-message" className="mt-1.5 text-[13px] text-[var(--ds-fg-muted)]">
+              {message}
+            </p>
           </div>
           <button
+            type="button"
             onClick={onCancel}
             disabled={loading}
             aria-label="Cerrar"

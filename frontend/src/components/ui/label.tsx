@@ -3,6 +3,7 @@ import type { ComponentProps } from 'react';
 
 function Label({ className, ...props }: ComponentProps<'label'>) {
   return (
+    // biome-ignore lint/a11y/noLabelWithoutControl: Primitiva shadcn genérica: la asociación (htmlFor o control anidado) la provee cada consumidor
     <label
       data-slot="label"
       className={cn(

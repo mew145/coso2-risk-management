@@ -1,13 +1,13 @@
-import { useState } from 'react';
-import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { Link, useSearchParams, useNavigate } from 'react-router-dom';
-import { CheckCircle2, Loader2 } from 'lucide-react';
-import { z } from 'zod';
-import { api } from '@lib/api';
 import { Button } from '@components/ui/button';
 import { Input } from '@components/ui/input';
 import { Label } from '@components/ui/label';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { api } from '@lib/api';
+import { CheckCircle2, Loader2 } from 'lucide-react';
+import { useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { z } from 'zod';
 
 const strongPassword = z
   .string()
@@ -104,9 +104,7 @@ export default function AcceptInvitePage() {
     <div className="flex min-h-screen items-center justify-center bg-background px-6">
       <div className="w-full max-w-md space-y-6">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">
-            Activa tu cuenta
-          </h1>
+          <h1 className="text-2xl font-bold tracking-tight text-foreground">Activa tu cuenta</h1>
           <p className="mt-1 text-sm text-muted-foreground">
             Crea una contraseña segura para acceder al Sistema de Auditoría Delta Consult
           </p>

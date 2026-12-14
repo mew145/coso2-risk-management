@@ -39,8 +39,8 @@ export function subscribeToasts(listener: Listener): () => void {
 
 export const toast = {
   success: (message: string, durationMs?: number) => push('success', message, durationMs),
-  error:   (message: string, durationMs?: number) => push('error', message, durationMs ?? 5500),
-  info:    (message: string, durationMs?: number) => push('info', message, durationMs),
+  error: (message: string, durationMs?: number) => push('error', message, durationMs ?? 5500),
+  info: (message: string, durationMs?: number) => push('info', message, durationMs),
   warning: (message: string, durationMs?: number) => push('warning', message, durationMs),
 };
 

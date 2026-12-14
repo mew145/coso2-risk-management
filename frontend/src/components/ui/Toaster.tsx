@@ -1,9 +1,12 @@
+import { dismiss, subscribeToasts, type ToastKind, type ToastMessage } from '@lib/toast';
+import { AlertCircle, AlertTriangle, CheckCircle2, Info, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { CheckCircle2, AlertCircle, AlertTriangle, Info, X } from 'lucide-react';
-import { dismiss, subscribeToasts, type ToastKind, type ToastMessage } from '@lib/toast';
 
-const STYLES: Record<ToastKind, { bg: string; border: string; color: string; Icon: typeof CheckCircle2 }> = {
+const STYLES: Record<
+  ToastKind,
+  { bg: string; border: string; color: string; Icon: typeof CheckCircle2 }
+> = {
   success: {
     bg: 'rgb(16 185 129 / 0.08)',
     border: 'rgb(16 185 129 / 0.4)',
@@ -38,9 +41,8 @@ export function Toaster() {
   if (toasts.length === 0) return null;
 
   return createPortal(
-    <div
+    <section
       className="fixed bottom-4 right-4 z-[100] flex flex-col gap-2 pointer-events-none"
-      role="region"
       aria-live="polite"
       aria-label="Notificaciones"
     >
@@ -50,7 +52,11 @@ export function Toaster() {
           <div
             key={t.id}
             className="pointer-events-auto flex items-start gap-2.5 rounded-lg border px-4 py-3 shadow-lg min-w-[280px] max-w-[420px] animate-in fade-in slide-in-from-bottom-2"
-            style={{ background: 'var(--ds-bg-elev)', borderColor: border, boxShadow: 'var(--ds-shadow-lg)' }}
+            style={{
+              background: 'var(--ds-bg-elev)',
+              borderColor: border,
+              boxShadow: 'var(--ds-shadow-lg)',
+            }}
             role={t.kind === 'error' ? 'alert' : 'status'}
           >
             <div
@@ -61,6 +67,7 @@ export function Toaster() {
             </div>
             <p className="flex-1 text-[13px] leading-snug text-[var(--ds-fg)]">{t.message}</p>
             <button
+              type="button"
               onClick={() => dismiss(t.id)}
               aria-label="Cerrar"
               className="shrink-0 rounded p-0.5 text-[var(--ds-fg-muted)] hover:text-[var(--ds-fg)]"
@@ -70,7 +77,7 @@ export function Toaster() {
           </div>
         );
       })}
-    </div>,
+    </section>,
     document.body,
   );
 }

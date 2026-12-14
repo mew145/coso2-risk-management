@@ -1,8 +1,8 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import type { User } from '../types/index.js';
-import { api } from '../lib/api.js';
+import { api, refreshTokens } from '../lib/api.js';
 import { connectSocket, disconnectSocket } from '../lib/socket.js';
+import type { User } from '../types/index.js';
 
 interface AuthState {
   user: User | null;
@@ -44,6 +44,8 @@ export const useAuthStore = create<AuthState>()(
         if (totpCode) payload.totpCode = totpCode;
         const { data } = await api.post('/auth/login', payload);
         const { accessToken, refreshToken } = data.data;
+        // Evita que RoleGuard lea el usuario de una sesión anterior mientras llega /users/me
+        set({ user: null });
         get().setTokens(accessToken, refreshToken);
 
         try {
@@ -58,13 +60,10 @@ export const useAuthStore = create<AuthState>()(
         connectSocket();
       },
 
+      // Comparte el mutex de refresh del interceptor (lib/api): nunca dos
+      // refresh concurrentes con el mismo refresh token rotativo.
       refreshSession: async () => {
-        const currentRefresh = get().refreshToken;
-        if (!currentRefresh) throw new Error('No refresh token');
-
-        const { data } = await api.post('/auth/refresh', { refreshToken: currentRefresh });
-        const { accessToken, refreshToken } = data.data;
-        get().setTokens(accessToken, refreshToken);
+        await refreshTokens();
       },
 
       logout: async () => {

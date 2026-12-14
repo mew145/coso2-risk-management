@@ -1,10 +1,15 @@
+import { LoadingSpinner } from '@components/shared/LoadingSpinner';
+import { api } from '@lib/api';
+import { getPostLoginRedirect } from '@lib/redirect';
+import { useAuthStore } from '@stores/authStore';
 import { useEffect, useRef, useState } from 'react';
 import { Navigate } from 'react-router-dom';
-import { useAuthStore } from '@stores/authStore';
-import { api } from '@lib/api';
-import { LoadingSpinner } from '@components/shared/LoadingSpinner';
 
-function parseHashTokens(): { accessToken: string | null; refreshToken: string | null; error: string | null } {
+function parseHashTokens(): {
+  accessToken: string | null;
+  refreshToken: string | null;
+  error: string | null;
+} {
   const hash = window.location.hash.slice(1); // strip leading '#'
   const params = new URLSearchParams(hash);
   return {
@@ -15,8 +20,10 @@ function parseHashTokens(): { accessToken: string | null; refreshToken: string |
 }
 
 export default function OAuthCallbackPage() {
-  const { setTokens, setUser, isAuthenticated } = useAuthStore();
+  const { setTokens, setUser, clearAuth } = useAuthStore();
   const [error, setError] = useState<string | null>(null);
+  // Navegar solo cuando /users/me respondió (evita entrar con user=null → guards/rol vacíos)
+  const [ready, setReady] = useState(false);
   const processed = useRef(false);
 
   useEffect(() => {
@@ -47,11 +54,13 @@ export default function OAuthCallbackPage() {
       .get('/users/me')
       .then((res) => {
         setUser(res.data.data);
+        setReady(true);
       })
       .catch(() => {
+        clearAuth();
         setError('Error al obtener la información del usuario');
       });
-  }, [setTokens, setUser]);
+  }, [setTokens, setUser, clearAuth]);
 
   if (error) {
     return (
@@ -70,8 +79,8 @@ export default function OAuthCallbackPage() {
     );
   }
 
-  if (isAuthenticated) {
-    return <Navigate to="/dashboard" replace />;
+  if (ready) {
+    return <Navigate to={getPostLoginRedirect(null, true)} replace />;
   }
 
   return (

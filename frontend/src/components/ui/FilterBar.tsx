@@ -1,5 +1,5 @@
-import { Search } from 'lucide-react';
 import { cn } from '@lib/utils';
+import { Search } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 interface Chip {
@@ -47,6 +47,7 @@ export function FilterBar({
 
       {chips?.map((chip) => (
         <button
+          type="button"
           key={chip.value}
           onClick={() => onChip?.(chip.value)}
           className={cn(

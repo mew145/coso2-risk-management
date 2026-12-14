@@ -1,26 +1,37 @@
-import { useCallback, useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
-import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
-import { ArrowLeft, Loader2, Plus, Pencil, Trash2, X, Calendar, User as UserIcon, ShieldAlert } from 'lucide-react';
-import { api } from '@lib/api';
-import { toast, toastError } from '@lib/toast';
-import { useAuthStore } from '@stores/authStore';
+import { RiskErmPanel } from '@components/erm/RiskErmPanel';
+import { FileAttachmentsCard } from '@components/files/FileAttachments';
+import { ErrorMessage } from '@components/shared/ErrorMessage';
+import { LoadingSpinner } from '@components/shared/LoadingSpinner';
 import { Button } from '@components/ui/button';
 import { Card, CardContent } from '@components/ui/card';
 import { Input } from '@components/ui/input';
 import { Label } from '@components/ui/label';
-import { LoadingSpinner } from '@components/shared/LoadingSpinner';
-import { ErrorMessage } from '@components/shared/ErrorMessage';
-import { RiskLevelBadge } from './RisksPage';
-import { FileAttachmentsCard } from '@components/files/FileAttachments';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { api } from '@lib/api';
+import { toast, toastError } from '@lib/toast';
+import { useAuthStore } from '@stores/authStore';
+import {
+  ArrowLeft,
+  Calendar,
+  Loader2,
+  Pencil,
+  Plus,
+  ShieldAlert,
+  Trash2,
+  User as UserIcon,
+  X,
+} from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { useNavigate, useParams } from 'react-router-dom';
+import { z } from 'zod';
 import type {
   ApiResponse,
-  RiskDetail,
   MitigationPlan,
   MitigationStatus,
+  RiskDetail,
 } from '../../types/index.js';
+import { RiskLevelBadge } from './RisksPage';
 
 const MITIGATION_STATUSES: MitigationStatus[] = ['PENDIENTE', 'EN_CURSO', 'COMPLETADO', 'VENCIDO'];
 const MITIGATION_LABELS: Record<MitigationStatus, string> = {
@@ -100,7 +111,9 @@ export default function RiskDetailPage() {
     }
   }, [id]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load();
+  }, [load]);
 
   const handleDeletePlan = async () => {
     if (!deletingPlan) return;
@@ -146,7 +159,9 @@ export default function RiskDetailPage() {
   }
 
   const formatDate = (d?: string | null) =>
-    d ? new Date(d).toLocaleDateString('es-BO', { year: 'numeric', month: 'long', day: 'numeric' }) : '—';
+    d
+      ? new Date(d).toLocaleDateString('es-BO', { year: 'numeric', month: 'long', day: 'numeric' })
+      : '—';
 
   return (
     <div className="space-y-6">
@@ -195,6 +210,9 @@ export default function RiskDetailPage() {
         </Card>
       </div>
 
+      {/* COSO ERM — Inherente vs Residual + Respuesta */}
+      <RiskErmPanel risk={risk} canManage={canManage} onUpdated={load} />
+
       {/* Planes de mitigación */}
       <Card>
         <CardContent className="pt-6">
@@ -213,42 +231,65 @@ export default function RiskDetailPage() {
             )}
           </div>
 
-          {risk.mitigationPlans.length > 0 && (() => {
-            const total = risk.mitigationPlans.length;
-            const completed = risk.mitigationPlans.filter((p) => p.followUpStatus === 'COMPLETADO').length;
-            const overdue = risk.mitigationPlans.filter((p) => p.followUpStatus === 'VENCIDO').length;
-            const inProgress = risk.mitigationPlans.filter((p) => p.followUpStatus === 'EN_CURSO').length;
-            const overallPct = Math.round(
-              risk.mitigationPlans.reduce((s, p) => s + PROGRESS_PCT[p.followUpStatus], 0) / total,
-            );
-            return (
-              <div className="mb-4 rounded-md border p-3 bg-muted/30">
-                <div className="mb-2 flex items-center justify-between text-xs">
-                  <span className="font-medium text-foreground">Progreso global de mitigación</span>
-                  <span className="tabular-nums font-semibold text-foreground">{overallPct}%</span>
+          {risk.mitigationPlans.length > 0 &&
+            (() => {
+              const total = risk.mitigationPlans.length;
+              const completed = risk.mitigationPlans.filter(
+                (p) => p.followUpStatus === 'COMPLETADO',
+              ).length;
+              const overdue = risk.mitigationPlans.filter(
+                (p) => p.followUpStatus === 'VENCIDO',
+              ).length;
+              const inProgress = risk.mitigationPlans.filter(
+                (p) => p.followUpStatus === 'EN_CURSO',
+              ).length;
+              const overallPct = Math.round(
+                risk.mitigationPlans.reduce((s, p) => s + PROGRESS_PCT[p.followUpStatus], 0) /
+                  total,
+              );
+              return (
+                <div className="mb-4 rounded-md border p-3 bg-muted/30">
+                  <div className="mb-2 flex items-center justify-between text-xs">
+                    <span className="font-medium text-foreground">
+                      Progreso global de mitigación
+                    </span>
+                    <span className="tabular-nums font-semibold text-foreground">
+                      {overallPct}%
+                    </span>
+                  </div>
+                  <div className="h-2 w-full rounded-full bg-muted overflow-hidden">
+                    <div
+                      className="h-full rounded-full transition-all"
+                      style={{
+                        width: `${overallPct}%`,
+                        background:
+                          overdue > 0
+                            ? 'var(--color-status-red)'
+                            : completed === total
+                              ? 'var(--color-status-green)'
+                              : 'var(--color-status-blue)',
+                      }}
+                    />
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-muted-foreground">
+                    <span>
+                      ✓ Completados: <strong className="text-foreground">{completed}</strong>
+                    </span>
+                    <span>
+                      ↻ En curso: <strong className="text-foreground">{inProgress}</strong>
+                    </span>
+                    {overdue > 0 && (
+                      <span className="text-[var(--color-status-red)]">
+                        ⚠ Vencidos: <strong>{overdue}</strong>
+                      </span>
+                    )}
+                    <span>
+                      Total: <strong className="text-foreground">{total}</strong>
+                    </span>
+                  </div>
                 </div>
-                <div className="h-2 w-full rounded-full bg-muted overflow-hidden">
-                  <div
-                    className="h-full rounded-full transition-all"
-                    style={{
-                      width: `${overallPct}%`,
-                      background: overdue > 0
-                        ? 'var(--color-status-red)'
-                        : completed === total
-                          ? 'var(--color-status-green)'
-                          : 'var(--color-status-blue)',
-                    }}
-                  />
-                </div>
-                <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-muted-foreground">
-                  <span>✓ Completados: <strong className="text-foreground">{completed}</strong></span>
-                  <span>↻ En curso: <strong className="text-foreground">{inProgress}</strong></span>
-                  {overdue > 0 && <span className="text-[var(--color-status-red)]">⚠ Vencidos: <strong>{overdue}</strong></span>}
-                  <span>Total: <strong className="text-foreground">{total}</strong></span>
-                </div>
-              </div>
-            );
-          })()}
+              );
+            })()}
 
           {risk.mitigationPlans.length === 0 ? (
             <div className="py-8 text-center text-sm text-muted-foreground">
@@ -263,9 +304,13 @@ export default function RiskDetailPage() {
                   <div key={plan.id} className="rounded-md border p-4">
                     <div className="flex items-start justify-between gap-4">
                       <div className="flex-1 min-w-0">
-                        <p className="whitespace-pre-wrap text-sm text-foreground">{plan.proposedActions}</p>
+                        <p className="whitespace-pre-wrap text-sm text-foreground">
+                          {plan.proposedActions}
+                        </p>
                         <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-                          <span className={`inline-flex items-center rounded-full px-2 py-0.5 font-medium ${MITIGATION_COLORS[plan.followUpStatus]}`}>
+                          <span
+                            className={`inline-flex items-center rounded-full px-2 py-0.5 font-medium ${MITIGATION_COLORS[plan.followUpStatus]}`}
+                          >
                             {MITIGATION_LABELS[plan.followUpStatus]}
                           </span>
                           {plan.deadline && (
@@ -318,10 +363,20 @@ export default function RiskDetailPage() {
                       </div>
                       {canManage && (
                         <div className="flex items-center gap-1">
-                          <Button variant="ghost" size="icon-sm" title="Editar" onClick={() => setEditingPlan(plan)}>
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            title="Editar"
+                            onClick={() => setEditingPlan(plan)}
+                          >
                             <Pencil className="size-4" />
                           </Button>
-                          <Button variant="ghost" size="icon-sm" title="Eliminar" onClick={() => setDeletingPlan(plan)}>
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            title="Eliminar"
+                            onClick={() => setDeletingPlan(plan)}
+                          >
                             <Trash2 className="size-4 text-red-500" />
                           </Button>
                         </div>
@@ -346,7 +401,10 @@ export default function RiskDetailPage() {
         <MitigationPlanFormModal
           riskId={risk.id}
           onClose={() => setShowCreatePlan(false)}
-          onSuccess={() => { setShowCreatePlan(false); load(); }}
+          onSuccess={() => {
+            setShowCreatePlan(false);
+            load();
+          }}
         />
       )}
       {editingPlan && (
@@ -354,7 +412,10 @@ export default function RiskDetailPage() {
           riskId={risk.id}
           plan={editingPlan}
           onClose={() => setEditingPlan(null)}
-          onSuccess={() => { setEditingPlan(null); load(); }}
+          onSuccess={() => {
+            setEditingPlan(null);
+            load();
+          }}
         />
       )}
       {deletingPlan && (
@@ -441,7 +502,12 @@ function MitigationPlanFormModal({
           <h2 className="text-lg font-semibold text-foreground">
             {isEdit ? 'Editar Plan de Mitigación' : 'Nuevo Plan de Mitigación'}
           </h2>
-          <button onClick={onClose} aria-label="Cerrar" className="text-muted-foreground hover:text-foreground">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Cerrar"
+            className="text-muted-foreground hover:text-foreground"
+          >
             <X className="size-5" />
           </button>
         </div>
@@ -457,7 +523,9 @@ function MitigationPlanFormModal({
               rows={4}
               className="mt-1 flex w-full rounded-md border border-input bg-white px-3 py-2 text-sm shadow-xs resize-none dark:bg-gray-800 dark:border-gray-600 dark:text-gray-100"
             />
-            {errors.proposedActions && <p className="mt-1 text-xs text-red-600">{errors.proposedActions.message}</p>}
+            {errors.proposedActions && (
+              <p className="mt-1 text-xs text-red-600">{errors.proposedActions.message}</p>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-4">
@@ -473,7 +541,9 @@ function MitigationPlanFormModal({
                 className="mt-1 flex h-9 w-full rounded-md border border-input bg-white px-3 py-1 text-sm shadow-xs dark:bg-gray-800 dark:border-gray-600 dark:text-gray-100"
               >
                 {MITIGATION_STATUSES.map((s) => (
-                  <option key={s} value={s}>{MITIGATION_LABELS[s]}</option>
+                  <option key={s} value={s}>
+                    {MITIGATION_LABELS[s]}
+                  </option>
                 ))}
               </select>
             </div>
@@ -481,12 +551,23 @@ function MitigationPlanFormModal({
 
           <div>
             <Label htmlFor="expectedResidualRisk">Riesgo residual esperado</Label>
-            <Input id="expectedResidualRisk" {...register('expectedResidualRisk')} className="mt-1" placeholder="BAJO, MEDIO..." />
+            <Input
+              id="expectedResidualRisk"
+              {...register('expectedResidualRisk')}
+              className="mt-1"
+              placeholder="BAJO, MEDIO..."
+            />
           </div>
 
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={onClose}>Cancelar</Button>
-            <Button type="submit" disabled={submitting} className="bg-[#1B3A5C] text-white hover:bg-[#1B3A5C]/90">
+            <Button type="button" variant="outline" onClick={onClose}>
+              Cancelar
+            </Button>
+            <Button
+              type="submit"
+              disabled={submitting}
+              className="bg-[#1B3A5C] text-white hover:bg-[#1B3A5C]/90"
+            >
               {submitting && <Loader2 className="size-4 animate-spin" />}
               {isEdit ? 'Guardar' : 'Crear'}
             </Button>
@@ -522,7 +603,9 @@ function ConfirmModal({
         <h2 className="text-lg font-semibold text-foreground">{title}</h2>
         <p className="mt-2 text-sm text-muted-foreground">{message}</p>
         <div className="mt-6 flex justify-end gap-2">
-          <Button variant="outline" onClick={onCancel}>Cancelar</Button>
+          <Button variant="outline" onClick={onCancel}>
+            Cancelar
+          </Button>
           <Button variant="destructive" onClick={handleConfirm} disabled={loading}>
             {loading && <Loader2 className="size-4 animate-spin" />}
             {confirmLabel}
@@ -535,9 +618,12 @@ function ConfirmModal({
 
 function ModalBackdrop({ children, onClose }: { children: React.ReactNode; onClose: () => void }) {
   return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: Backdrop de modal: el clic fuera es atajo de mouse; el cierre por teclado está en los botones Cancelar/Cerrar del diálogo
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       role="dialog"
       aria-modal="true"
     >

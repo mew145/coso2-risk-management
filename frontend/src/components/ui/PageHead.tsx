@@ -13,13 +13,9 @@ export function PageHead({ title, sub, actions }: PageHeadProps) {
         <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-[var(--ds-fg)]">
           {title}
         </h1>
-        {sub && (
-          <p className="mt-1 text-[13px] text-[var(--ds-fg-muted)]">{sub}</p>
-        )}
+        {sub && <p className="mt-1 text-[13px] text-[var(--ds-fg-muted)]">{sub}</p>}
       </div>
-      {actions && (
-        <div className="flex shrink-0 items-center gap-2">{actions}</div>
-      )}
+      {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
     </div>
   );
 }

@@ -62,20 +62,35 @@ export function KRITimelineChart({ history, greenMax, yellowMax, unit }: Props) 
             y={greenMax}
             stroke={STATUS_HEX.GREEN}
             strokeDasharray="4 4"
-            label={{ value: `Verde ≤ ${greenMax}`, position: 'insideTopRight', fill: STATUS_HEX.GREEN, fontSize: 11 }}
+            label={{
+              value: `Verde ≤ ${greenMax}`,
+              position: 'insideTopRight',
+              fill: STATUS_HEX.GREEN,
+              fontSize: 11,
+            }}
           />
           <ReferenceLine
             y={yellowMax}
             stroke={STATUS_HEX.YELLOW}
             strokeDasharray="4 4"
-            label={{ value: `Amarillo ≤ ${yellowMax}`, position: 'insideTopRight', fill: STATUS_HEX.YELLOW, fontSize: 11 }}
+            label={{
+              value: `Amarillo ≤ ${yellowMax}`,
+              position: 'insideTopRight',
+              fill: STATUS_HEX.YELLOW,
+              fontSize: 11,
+            }}
           />
           <Line
             type="monotone"
             dataKey="value"
             stroke="#1B3A5C"
             strokeWidth={2}
-            dot={(props: { cx?: number; cy?: number; payload?: { fill?: string }; index?: number }) => {
+            dot={(props: {
+              cx?: number;
+              cy?: number;
+              payload?: { fill?: string };
+              index?: number;
+            }) => {
               const { cx, cy, payload, index } = props;
               if (cx === undefined || cy === undefined) {
                 return <circle key={`dot-${index ?? 0}`} r={0} />;

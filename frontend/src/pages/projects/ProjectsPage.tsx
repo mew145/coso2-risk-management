@@ -1,48 +1,57 @@
+import { ErrorMessage } from '@components/shared/ErrorMessage';
+import { LoadingSpinner } from '@components/shared/LoadingSpinner';
+import { Button } from '@components/ui/button';
+import { FilterBar } from '@components/ui/FilterBar';
+import { Input } from '@components/ui/input';
+import { KpiCard } from '@components/ui/KpiCard';
+import { Label } from '@components/ui/label';
+import { PageHead } from '@components/ui/PageHead';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { api } from '@lib/api';
+import { fetchAssignableUsers } from '@lib/assignable';
+import { ROLE_LABELS, TEAM_ROLES } from '@lib/roles';
+import { useAuthStore } from '@stores/authStore';
+import { Eye, Loader2, Pencil, Plus, Trash2, Users, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
-import { Loader2, Plus, Pencil, Trash2, X, Eye, Users } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { api } from '@lib/api';
-import { useAuthStore } from '@stores/authStore';
-import { Button } from '@components/ui/button';
-import { Input } from '@components/ui/input';
-import { Label } from '@components/ui/label';
-import { LoadingSpinner } from '@components/shared/LoadingSpinner';
-import { ErrorMessage } from '@components/shared/ErrorMessage';
-import { PageHead } from '@components/ui/PageHead';
-import { FilterBar } from '@components/ui/FilterBar';
-import { KpiCard } from '@components/ui/KpiCard';
+import { z } from 'zod';
 import type {
   ApiResponse,
-  DashboardStats,
-  PaginatedResult,
+  AssignableUser,
   AuditProject,
   Client,
-  User,
+  DashboardStats,
+  PaginatedResult,
   ProjectStatus,
 } from '../../types/index.js';
+import { ReportFieldsEditor, reportFieldsFrom, reportFieldsPayload } from './ReportFields';
 
 // ─── Constantes ───────────────────────────────────────────────────────────────
 
 const STATUS_LABELS: Record<ProjectStatus, string> = {
   PLANIFICACION: 'Planificación',
-  EN_PROGRESO:   'En Progreso',
-  EN_REVISION:   'En Revisión',
-  APROBADO:      'Aprobado',
-  CERRADO:       'Cerrado',
+  EN_PROGRESO: 'En Progreso',
+  EN_REVISION: 'En Revisión',
+  APROBADO: 'Aprobado',
+  CERRADO: 'Cerrado',
 };
 
 const STATUS_COLORS: Record<ProjectStatus, { bg: string; color: string }> = {
   PLANIFICACION: { bg: 'rgb(100 116 139 / 0.12)', color: 'var(--color-status-slate)' },
-  EN_PROGRESO:   { bg: 'rgb(59 130 246 / 0.12)',  color: 'var(--color-status-blue)' },
-  EN_REVISION:   { bg: 'rgb(245 158 11 / 0.12)',  color: 'var(--color-status-yellow)' },
-  APROBADO:      { bg: 'rgb(16 185 129 / 0.12)',  color: 'var(--color-status-green)' },
-  CERRADO:       { bg: 'rgb(100 116 139 / 0.08)', color: 'var(--ds-fg-subtle, #8a94a4)' },
+  EN_PROGRESO: { bg: 'rgb(59 130 246 / 0.12)', color: 'var(--color-status-blue)' },
+  EN_REVISION: { bg: 'rgb(245 158 11 / 0.12)', color: 'var(--color-status-yellow)' },
+  APROBADO: { bg: 'rgb(16 185 129 / 0.12)', color: 'var(--color-status-green)' },
+  CERRADO: { bg: 'rgb(100 116 139 / 0.08)', color: 'var(--ds-fg-subtle, #8a94a4)' },
 };
 
-const ALL_STATUSES: ProjectStatus[] = ['PLANIFICACION', 'EN_PROGRESO', 'EN_REVISION', 'APROBADO', 'CERRADO'];
+const ALL_STATUSES: ProjectStatus[] = [
+  'PLANIFICACION',
+  'EN_PROGRESO',
+  'EN_REVISION',
+  'APROBADO',
+  'CERRADO',
+];
 
 const PAGE_SIZE = 25;
 
@@ -59,13 +68,10 @@ const projectSchema = z
     supervisorId: z.string().min(1, 'Seleccione un supervisor'),
     auditorIds: z.array(z.string()).max(50).optional(),
   })
-  .refine(
-    (d) => new Date(d.evaluationPeriodStart) < new Date(d.evaluationPeriodEnd),
-    {
-      message: 'La fecha de inicio debe ser anterior a la fecha de fin',
-      path: ['evaluationPeriodStart'],
-    },
-  );
+  .refine((d) => new Date(d.evaluationPeriodStart) < new Date(d.evaluationPeriodEnd), {
+    message: 'La fecha de inicio debe ser anterior a la fecha de fin',
+    path: ['evaluationPeriodStart'],
+  });
 
 type ProjectInput = z.infer<typeof projectSchema>;
 
@@ -107,33 +113,41 @@ export default function ProjectsPage() {
   const [deletingProject, setDeletingProject] = useState<AuditProject | null>(null);
 
   useEffect(() => {
-    api.get<ApiResponse<DashboardStats>>('/stats/dashboard')
-      .then((r) => { if (r.data.success && r.data.data) setStats(r.data.data); })
+    api
+      .get<ApiResponse<DashboardStats>>('/stats/dashboard')
+      .then((r) => {
+        if (r.data.success && r.data.data) setStats(r.data.data);
+      })
       .catch(() => {});
   }, []);
 
-  const fetchProjects = useCallback(async (cursor?: string) => {
-    setLoading(true);
-    setError(null);
-    try {
-      const params = new URLSearchParams();
-      if (cursor) params.set('cursor', cursor);
-      params.set('limit', String(PAGE_SIZE));
-      if (search.trim()) params.set('search', search.trim());
-      if (statusFilter) params.set('status', statusFilter);
+  const fetchProjects = useCallback(
+    async (cursor?: string) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const params = new URLSearchParams();
+        if (cursor) params.set('cursor', cursor);
+        params.set('limit', String(PAGE_SIZE));
+        if (search.trim()) params.set('search', search.trim());
+        if (statusFilter) params.set('status', statusFilter);
 
-      const { data } = await api.get<ApiResponse<PaginatedResult<AuditProject>>>(`/projects?${params}`);
-      if (data.success && data.data) {
-        setProjects(data.data.items);
-        setTotalCount(data.data.totalCount);
-        setNextCursor(data.data.nextCursor);
+        const { data } = await api.get<ApiResponse<PaginatedResult<AuditProject>>>(
+          `/projects?${params}`,
+        );
+        if (data.success && data.data) {
+          setProjects(data.data.items);
+          setTotalCount(data.data.totalCount);
+          setNextCursor(data.data.nextCursor);
+        }
+      } catch {
+        setError('Error al cargar los proyectos');
+      } finally {
+        setLoading(false);
       }
-    } catch {
-      setError('Error al cargar los proyectos');
-    } finally {
-      setLoading(false);
-    }
-  }, [search, statusFilter]);
+    },
+    [search, statusFilter],
+  );
 
   useEffect(() => {
     setCursors([undefined]);
@@ -218,7 +232,9 @@ export default function ProjectsPage() {
           />
           <KpiCard
             label="Cerrados"
-            value={(stats.projectsByStatus['CERRADO'] ?? 0) + (stats.projectsByStatus['APROBADO'] ?? 0)}
+            value={
+              (stats.projectsByStatus['CERRADO'] ?? 0) + (stats.projectsByStatus['APROBADO'] ?? 0)
+            }
             valueColor="var(--color-status-green)"
           />
         </div>
@@ -272,11 +288,19 @@ export default function ProjectsPage() {
                     style={{ borderColor: 'var(--ds-border)' }}
                   >
                     <td className="px-4 py-3 font-medium text-[var(--ds-fg)]">{p.name}</td>
-                    <td className="px-4 py-3 text-[var(--ds-fg-muted)]">{p.client?.businessName ?? '—'}</td>
                     <td className="px-4 py-3 text-[var(--ds-fg-muted)]">
-                      {new Date(p.evaluationPeriodStart).toLocaleDateString('es-BO', { year: 'numeric', month: 'short' })}
+                      {p.client?.businessName ?? '—'}
+                    </td>
+                    <td className="px-4 py-3 text-[var(--ds-fg-muted)]">
+                      {new Date(p.evaluationPeriodStart).toLocaleDateString('es-BO', {
+                        year: 'numeric',
+                        month: 'short',
+                      })}
                       {' — '}
-                      {new Date(p.evaluationPeriodEnd).toLocaleDateString('es-BO', { year: 'numeric', month: 'short' })}
+                      {new Date(p.evaluationPeriodEnd).toLocaleDateString('es-BO', {
+                        year: 'numeric',
+                        month: 'short',
+                      })}
                     </td>
                     <td className="px-4 py-3">
                       <StatusBadge status={p.status} />
@@ -284,6 +308,7 @@ export default function ProjectsPage() {
                     <td className="px-4 py-3">
                       <div className="flex items-center justify-end gap-1">
                         <button
+                          type="button"
                           title="Ver detalle"
                           onClick={() => navigate(`/projects/${p.id}`)}
                           className="rounded-md p-1.5 text-[var(--ds-fg-muted)] hover:bg-[var(--ds-hover)] hover:text-[var(--ds-fg)] transition-colors"
@@ -293,6 +318,7 @@ export default function ProjectsPage() {
                         {canManage && (
                           <>
                             <button
+                              type="button"
                               title="Editar"
                               onClick={() => setEditingProject(p)}
                               className="rounded-md p-1.5 text-[var(--ds-fg-muted)] hover:bg-[var(--ds-hover)] hover:text-[var(--ds-fg)] transition-colors"
@@ -300,6 +326,7 @@ export default function ProjectsPage() {
                               <Pencil className="size-4" />
                             </button>
                             <button
+                              type="button"
                               title="Eliminar"
                               onClick={() => setDeletingProject(p)}
                               className="rounded-md p-1.5 hover:bg-[var(--ds-hover)] transition-colors"
@@ -327,10 +354,20 @@ export default function ProjectsPage() {
               Página {currentPage + 1} de {totalPages || 1}
             </span>
             <div className="flex gap-2">
-              <Button variant="outline" size="sm" onClick={goPrevPage} disabled={currentPage === 0 || loading}>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={goPrevPage}
+                disabled={currentPage === 0 || loading}
+              >
                 Anterior
               </Button>
-              <Button variant="outline" size="sm" onClick={goNextPage} disabled={!nextCursor || loading}>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={goNextPage}
+                disabled={!nextCursor || loading}
+              >
                 Siguiente
               </Button>
             </div>
@@ -388,11 +425,13 @@ function ProjectFormModal({
   const [submitting, setSubmitting] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
   const [clients, setClients] = useState<Client[]>([]);
-  const [users, setUsers] = useState<User[]>([]);
+  const [users, setUsers] = useState<AssignableUser[]>([]);
   const [loadingData, setLoadingData] = useState(true);
   const [selectedAuditors, setSelectedAuditors] = useState<string[]>(
-    project?.auditors?.map((a) => a.auditorId) ?? []
+    project?.auditors?.map((a) => a.auditorId) ?? [],
   );
+  // §7.2.1 — encabezado del informe (fecha de corte, origen, categorías, informes de responsabilidad)
+  const [reportFields, setReportFields] = useState(() => reportFieldsFrom(project));
 
   const {
     register,
@@ -417,29 +456,40 @@ function ProjectFormModal({
   useEffect(() => {
     const loadData = async () => {
       setLoadingData(true);
-      try {
-        const [clientsRes, usersRes] = await Promise.all([
-          api.get<ApiResponse<PaginatedResult<Client>>>('/clients?limit=100'),
-          api.get<ApiResponse<PaginatedResult<User>>>('/users?limit=100&isActive=true'),
-        ]);
-        if (clientsRes.data.success && clientsRes.data.data) setClients(clientsRes.data.data.items);
-        if (usersRes.data.success && usersRes.data.data) setUsers(usersRes.data.data.items);
-      } catch {
-        setApiError('Error al cargar datos del formulario');
-      } finally {
-        setLoadingData(false);
+      // Cargas independientes: un fallo (p.ej. 403) no debe tumbar el formulario completo.
+      const [clientsRes, usersRes] = await Promise.allSettled([
+        api.get<ApiResponse<PaginatedResult<Client>>>('/clients?limit=100'),
+        fetchAssignableUsers(),
+      ]);
+      const errs: string[] = [];
+      if (clientsRes.status === 'fulfilled') {
+        if (clientsRes.value.data.success && clientsRes.value.data.data)
+          setClients(clientsRes.value.data.data.items);
+      } else {
+        errs.push('clientes');
       }
+      if (usersRes.status === 'fulfilled') setUsers(usersRes.value);
+      else errs.push('usuarios asignables');
+      if (errs.length > 0) setApiError(`Error al cargar ${errs.join(' y ')} del formulario`);
+      setLoadingData(false);
     };
     loadData();
   }, []);
 
-  const managers = users.filter((u) => u.role === 'GERENTE' || u.role === 'ADMIN');
-  const supervisors = users.filter((u) => u.role === 'SUPERVISOR' || u.role === 'GERENTE' || u.role === 'ADMIN');
-  const auditorOptions = users.filter((u) => u.role === 'AUDITOR' || u.role === 'SUPERVISOR');
+  // Criterio unificado (lib/roles). Si el proyecto ya tiene asignado a alguien
+  // fuera del criterio, se conserva como opción para no perder el valor al editar.
+  const byRoles = (roles: string[], keepIds: string[] = []) =>
+    users.filter((u) => roles.includes(u.role) || keepIds.includes(u.id));
+  const managers = byRoles(TEAM_ROLES.manager, project ? [project.managerId] : []);
+  const supervisors = byRoles(TEAM_ROLES.supervisor, project ? [project.supervisorId] : []);
+  const auditorOptions = byRoles(
+    TEAM_ROLES.auditor,
+    project?.auditors?.map((a) => a.auditorId) ?? [],
+  );
 
   const toggleAuditor = (id: string) => {
     setSelectedAuditors((prev) =>
-      prev.includes(id) ? prev.filter((a) => a !== id) : [...prev, id]
+      prev.includes(id) ? prev.filter((a) => a !== id) : [...prev, id],
     );
   };
 
@@ -447,10 +497,14 @@ function ProjectFormModal({
     setSubmitting(true);
     setApiError(null);
     try {
-      const payload = { ...data, auditorIds: selectedAuditors };
+      const payload = {
+        ...data,
+        auditorIds: selectedAuditors,
+        ...reportFieldsPayload(reportFields),
+      };
       if (isEdit) {
         await api.put(`/projects/${project.id}`, payload);
-        await api.post(`/projects/${project.id}/team`, {
+        await api.put(`/projects/${project.id}/team`, {
           managerId: data.managerId,
           supervisorId: data.supervisorId,
           auditorIds: selectedAuditors,
@@ -460,10 +514,18 @@ function ProjectFormModal({
       }
       onSuccess();
     } catch (err: unknown) {
-      const resp = (err as { response?: { data?: { message?: string; errors?: { field?: string; message: string }[] } } })?.response?.data;
+      const resp = (
+        err as {
+          response?: {
+            data?: { message?: string; errors?: { field?: string; message: string }[] };
+          };
+        }
+      )?.response?.data;
       const fieldErrors = resp?.errors;
       if (fieldErrors && fieldErrors.length > 0) {
-        setApiError(fieldErrors.map((e) => e.field ? `${e.field}: ${e.message}` : e.message).join(', '));
+        setApiError(
+          fieldErrors.map((e) => (e.field ? `${e.field}: ${e.message}` : e.message)).join(', '),
+        );
       } else {
         setApiError(resp?.message ?? 'Error al guardar el proyecto');
       }
@@ -472,7 +534,8 @@ function ProjectFormModal({
     }
   };
 
-  const selectCls = 'mt-1 flex h-9 w-full rounded-lg border px-3 py-1 text-[13px] bg-card text-[var(--ds-fg)] outline-none focus:ring-2 focus:ring-[var(--ds-primary)]';
+  const selectCls =
+    'mt-1 flex h-9 w-full rounded-lg border px-3 py-1 text-[13px] bg-card text-[var(--ds-fg)] outline-none focus:ring-2 focus:ring-[var(--ds-primary)]';
 
   return (
     <ModalBackdrop onClose={onClose}>
@@ -485,6 +548,7 @@ function ProjectFormModal({
             {isEdit ? 'Editar Proyecto' : 'Nuevo Proyecto de Auditoría'}
           </h2>
           <button
+            type="button"
             onClick={onClose}
             className="rounded-md p-1 text-[var(--ds-fg-muted)] hover:text-[var(--ds-fg)] transition-colors"
             aria-label="Cerrar"
@@ -503,31 +567,64 @@ function ProjectFormModal({
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
             <div>
               <Label htmlFor="clientId">Empresa Cliente *</Label>
-              <select id="clientId" {...register('clientId')} className={selectCls} style={{ borderColor: 'var(--ds-border)' }}>
+              <select
+                id="clientId"
+                {...register('clientId')}
+                className={selectCls}
+                style={{ borderColor: 'var(--ds-border)' }}
+              >
                 <option value="">Seleccione una empresa...</option>
                 {clients.map((c) => (
-                  <option key={c.id} value={c.id}>{c.businessName} — {c.nit}</option>
+                  <option key={c.id} value={c.id}>
+                    {c.businessName} — {c.nit}
+                  </option>
                 ))}
               </select>
-              {errors.clientId && <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">{errors.clientId.message}</p>}
+              {errors.clientId && (
+                <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">
+                  {errors.clientId.message}
+                </p>
+              )}
             </div>
 
             <div>
               <Label htmlFor="name">Nombre del Proyecto *</Label>
               <Input id="name" {...register('name')} className="mt-1" />
-              {errors.name && <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">{errors.name.message}</p>}
+              {errors.name && (
+                <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">
+                  {errors.name.message}
+                </p>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <Label htmlFor="periodStart">Inicio del Período *</Label>
-                <Input id="periodStart" type="date" {...register('evaluationPeriodStart')} className="mt-1" />
-                {errors.evaluationPeriodStart && <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">{errors.evaluationPeriodStart.message}</p>}
+                <Input
+                  id="periodStart"
+                  type="date"
+                  {...register('evaluationPeriodStart')}
+                  className="mt-1"
+                />
+                {errors.evaluationPeriodStart && (
+                  <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">
+                    {errors.evaluationPeriodStart.message}
+                  </p>
+                )}
               </div>
               <div>
                 <Label htmlFor="periodEnd">Fin del Período *</Label>
-                <Input id="periodEnd" type="date" {...register('evaluationPeriodEnd')} className="mt-1" />
-                {errors.evaluationPeriodEnd && <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">{errors.evaluationPeriodEnd.message}</p>}
+                <Input
+                  id="periodEnd"
+                  type="date"
+                  {...register('evaluationPeriodEnd')}
+                  className="mt-1"
+                />
+                {errors.evaluationPeriodEnd && (
+                  <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">
+                    {errors.evaluationPeriodEnd.message}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -544,6 +641,17 @@ function ProjectFormModal({
             </div>
 
             <div className="border-t pt-4" style={{ borderColor: 'var(--ds-border)' }}>
+              <div className="mb-3 text-[13px] font-medium text-[var(--ds-fg)]">
+                Encabezado del informe (G/CE-018 v2 §7.2.1)
+              </div>
+              <ReportFieldsEditor
+                value={reportFields}
+                onChange={setReportFields}
+                idPrefix="pf-rf"
+              />
+            </div>
+
+            <div className="border-t pt-4" style={{ borderColor: 'var(--ds-border)' }}>
               <div className="mb-3 flex items-center gap-2 text-[13px] font-medium text-[var(--ds-fg)]">
                 <Users className="size-4" />
                 Asignación de Equipo
@@ -552,24 +660,46 @@ function ProjectFormModal({
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <Label htmlFor="managerId">Gerente *</Label>
-                  <select id="managerId" {...register('managerId')} className={selectCls} style={{ borderColor: 'var(--ds-border)' }}>
+                  <select
+                    id="managerId"
+                    {...register('managerId')}
+                    className={selectCls}
+                    style={{ borderColor: 'var(--ds-border)' }}
+                  >
                     <option value="">Seleccione...</option>
                     {managers.map((u) => (
-                      <option key={u.id} value={u.id}>{u.fullName}</option>
+                      <option key={u.id} value={u.id}>
+                        {u.fullName} ({ROLE_LABELS[u.role]})
+                      </option>
                     ))}
                   </select>
-                  {errors.managerId && <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">{errors.managerId.message}</p>}
+                  {errors.managerId && (
+                    <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">
+                      {errors.managerId.message}
+                    </p>
+                  )}
                 </div>
 
                 <div>
                   <Label htmlFor="supervisorId">Supervisor *</Label>
-                  <select id="supervisorId" {...register('supervisorId')} className={selectCls} style={{ borderColor: 'var(--ds-border)' }}>
+                  <select
+                    id="supervisorId"
+                    {...register('supervisorId')}
+                    className={selectCls}
+                    style={{ borderColor: 'var(--ds-border)' }}
+                  >
                     <option value="">Seleccione...</option>
                     {supervisors.map((u) => (
-                      <option key={u.id} value={u.id}>{u.fullName}</option>
+                      <option key={u.id} value={u.id}>
+                        {u.fullName} ({ROLE_LABELS[u.role]})
+                      </option>
                     ))}
                   </select>
-                  {errors.supervisorId && <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">{errors.supervisorId.message}</p>}
+                  {errors.supervisorId && (
+                    <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">
+                      {errors.supervisorId.message}
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -580,7 +710,9 @@ function ProjectFormModal({
                   style={{ borderColor: 'var(--ds-border)' }}
                 >
                   {auditorOptions.length === 0 ? (
-                    <p className="text-[12px] text-[var(--ds-fg-muted)] py-2 text-center">No hay auditores disponibles</p>
+                    <p className="text-[12px] text-[var(--ds-fg-muted)] py-2 text-center">
+                      No hay auditores disponibles
+                    </p>
                   ) : (
                     auditorOptions.map((u) => (
                       <label
@@ -594,7 +726,9 @@ function ProjectFormModal({
                           className="size-4 rounded border-gray-300"
                         />
                         <span className="text-[13px] text-[var(--ds-fg)]">{u.fullName}</span>
-                        <span className="text-[11.5px] text-[var(--ds-fg-muted)]">({u.role})</span>
+                        <span className="text-[11.5px] text-[var(--ds-fg-muted)]">
+                          ({ROLE_LABELS[u.role]})
+                        </span>
                       </label>
                     ))
                   )}
@@ -603,7 +737,9 @@ function ProjectFormModal({
             </div>
 
             <div className="flex justify-end gap-2 pt-2">
-              <Button type="button" variant="outline" onClick={onClose}>Cancelar</Button>
+              <Button type="button" variant="outline" onClick={onClose}>
+                Cancelar
+              </Button>
               <Button
                 type="submit"
                 disabled={submitting}
@@ -652,7 +788,9 @@ function ConfirmModal({
         <h2 className="text-[16px] font-semibold text-[var(--ds-fg)]">{title}</h2>
         <p className="mt-2 text-[13px] text-[var(--ds-fg-muted)]">{message}</p>
         <div className="mt-6 flex justify-end gap-2">
-          <Button variant="outline" onClick={onCancel}>Cancelar</Button>
+          <Button variant="outline" onClick={onCancel}>
+            Cancelar
+          </Button>
           <Button variant="destructive" onClick={handleConfirm} disabled={loading}>
             {loading && <Loader2 className="size-4 animate-spin" />}
             {confirmLabel}
@@ -667,9 +805,12 @@ function ConfirmModal({
 
 function ModalBackdrop({ children, onClose }: { children: React.ReactNode; onClose: () => void }) {
   return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: Backdrop de modal: el clic fuera es atajo de mouse; el cierre por teclado está en los botones Cancelar/Cerrar del diálogo
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       role="dialog"
       aria-modal="true"
     >

@@ -1,8 +1,8 @@
+import { Button } from '@components/ui/button';
+import { api } from '@lib/api';
+import { Check, Loader2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Check, Loader2, X } from 'lucide-react';
-import { api } from '@lib/api';
-import { Button } from '@components/ui/button';
 
 type Status = 'loading' | 'success' | 'error' | 'invalid';
 
@@ -22,17 +22,24 @@ export default function VerifyEmailPage() {
       } catch (err) {
         if (cancelled) return;
         const resp = err as { response?: { data?: { message?: string } } };
-        setErrorMsg(resp.response?.data?.message ?? 'No se pudo verificar el correo. El enlace puede haber expirado');
+        setErrorMsg(
+          resp.response?.data?.message ??
+            'No se pudo verificar el correo. El enlace puede haber expirado',
+        );
         setStatus('error');
       }
     })();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [token]);
 
   if (status === 'invalid') {
     return (
       <Centered>
-        <IconCircle color="red"><X className="size-6 text-red-600" /></IconCircle>
+        <IconCircle color="red">
+          <X className="size-6 text-red-600" />
+        </IconCircle>
         <h1 className="text-2xl font-bold">Enlace inválido</h1>
         <p className="text-sm text-muted-foreground">El enlace de verificación es inválido.</p>
         <Link to="/login">
@@ -56,7 +63,9 @@ export default function VerifyEmailPage() {
   if (status === 'success') {
     return (
       <Centered>
-        <IconCircle color="green"><Check className="size-6 text-green-600" /></IconCircle>
+        <IconCircle color="green">
+          <Check className="size-6 text-green-600" />
+        </IconCircle>
         <h1 className="text-2xl font-bold">Correo verificado</h1>
         <p className="text-sm text-muted-foreground">
           Tu correo electrónico fue verificado exitosamente.
@@ -72,7 +81,9 @@ export default function VerifyEmailPage() {
 
   return (
     <Centered>
-      <IconCircle color="red"><X className="size-6 text-red-600" /></IconCircle>
+      <IconCircle color="red">
+        <X className="size-6 text-red-600" />
+      </IconCircle>
       <h1 className="text-2xl font-bold">Verificación fallida</h1>
       <p className="text-sm text-muted-foreground">{errorMsg}</p>
       <Link to="/login">
@@ -94,5 +105,9 @@ function Centered({ children }: { children: React.ReactNode }) {
 
 function IconCircle({ children, color }: { children: React.ReactNode; color: 'red' | 'green' }) {
   const bg = color === 'green' ? 'bg-green-100' : 'bg-red-100';
-  return <div className={`mx-auto flex size-12 items-center justify-center rounded-full ${bg}`}>{children}</div>;
+  return (
+    <div className={`mx-auto flex size-12 items-center justify-center rounded-full ${bg}`}>
+      {children}
+    </div>
+  );
 }

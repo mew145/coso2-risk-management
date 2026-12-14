@@ -1,8 +1,8 @@
-import { describe, it, expect } from 'vitest';
-import { render, screen, act } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { Toaster } from '@components/ui/Toaster';
 import { toast } from '@lib/toast';
+import { act, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it } from 'vitest';
 
 describe('<Toaster />', () => {
   it('no renderiza nada cuando no hay toasts', () => {

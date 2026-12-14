@@ -1,6 +1,7 @@
 import { io, type Socket } from 'socket.io-client';
 
-const WS_URL = import.meta.env.VITE_WS_URL ?? 'http://localhost:3000';
+// Default mismo origen: /socket.io lo proxya Vite (dev) o nginx (prod).
+const WS_URL = (import.meta.env.VITE_WS_URL as string | undefined) || window.location.origin;
 
 let socket: Socket | null = null;
 

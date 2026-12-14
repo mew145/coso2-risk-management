@@ -1,6 +1,15 @@
-import { Plus, Trash2 } from 'lucide-react';
 import { Button } from '@components/ui/button';
-import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@components/ui/select';
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectGroupLabel,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@components/ui/select';
+import { Plus, Trash2 } from 'lucide-react';
+import { SYMBOLIC_VARS, type SymbolicVarId, variableLabel } from './ruleVariables';
 
 type Linguistic = 'Deficiente' | 'Aceptable' | 'Satisfactorio';
 type HedgeType = 'very' | 'somewhat' | 'extremely' | 'more_or_less' | 'not';
@@ -41,43 +50,77 @@ interface RuleNodeEditorProps {
   onChange: (node: RuleNode) => void;
   onRemove?: () => void;
   depth?: number;
+  /** Variables simbólicas G/CE-018 ofrecidas además de los factores (default: todas) */
+  symbolicVars?: readonly SymbolicVarId[];
 }
 
 const LINGUISTIC_OPTIONS: Linguistic[] = ['Deficiente', 'Aceptable', 'Satisfactorio'];
 const NONE = '__none__';
 const HEDGE_OPTIONS: string[] = [NONE, 'very', 'somewhat', 'extremely', 'more_or_less', 'not'];
 const HEDGE_LABELS: Record<string, string> = {
-  [NONE]: '— sin modificador —', very: 'muy', somewhat: 'algo', extremely: 'extremadamente', more_or_less: 'más o menos', not: 'no',
+  [NONE]: '— sin modificador —',
+  very: 'muy',
+  somewhat: 'algo',
+  extremely: 'extremadamente',
+  more_or_less: 'más o menos',
+  not: 'no',
 };
 
-export function RuleNodeEditor({ node, factors, onChange, onRemove, depth = 0 }: RuleNodeEditorProps) {
+const emptyTerm = (): RuleNodeTerm => ({
+  type: 'TERM',
+  factorId: '',
+  linguisticValue: 'Deficiente',
+});
+
+export function RuleNodeEditor({
+  node,
+  factors,
+  onChange,
+  onRemove,
+  depth = 0,
+  symbolicVars,
+}: RuleNodeEditorProps) {
   const indent = depth * 12;
+  const vars = SYMBOLIC_VARS.filter((v) => !symbolicVars || symbolicVars.includes(v.id));
 
   if (node.type === 'TERM') {
     return (
       <div className="flex items-center gap-2 flex-wrap" style={{ marginLeft: indent }}>
         <div className="min-w-[200px]">
-          <Select
-            value={node.factorId}
-            onValueChange={(v) => onChange({ ...node, factorId: v })}
-          >
-            <SelectTrigger className="h-8 text-xs">
+          <Select value={node.factorId} onValueChange={(v) => onChange({ ...node, factorId: v })}>
+            <SelectTrigger className={`h-8 text-xs ${node.factorId ? '' : 'border-red-400'}`}>
               <SelectValue
-                placeholder="Factor…"
-                displayMap={(v) => {
-                  const f = factors.find((ff) => ff.id === v);
-                  if (!f) return '';
-                  return f.code ? `${f.code} · ${f.name}` : f.name;
-                }}
+                placeholder="Variable o factor…"
+                displayMap={(v) => (v ? variableLabel(v, factors) : '')}
               />
             </SelectTrigger>
             <SelectContent>
-              {factors.map((f) => (
-                <SelectItem key={f.id} value={f.id}>
-                  {f.code ? <span className="font-mono text-muted-foreground mr-2">{f.code}</span> : null}
-                  {f.name}
-                </SelectItem>
-              ))}
+              {vars.length > 0 && (
+                <SelectGroup>
+                  <SelectGroupLabel>Variables G/CE-018</SelectGroupLabel>
+                  {vars.map((v) => (
+                    <SelectItem key={v.id} value={v.id}>
+                      <span className="font-medium">{v.label}</span>
+                      <span className="ml-2 font-mono text-[10px] text-muted-foreground">
+                        {v.id}
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              )}
+              {factors.length > 0 && (
+                <SelectGroup>
+                  <SelectGroupLabel>Factores</SelectGroupLabel>
+                  {factors.map((f) => (
+                    <SelectItem key={f.id} value={f.id}>
+                      {f.code ? (
+                        <span className="font-mono text-muted-foreground mr-2">{f.code}</span>
+                      ) : null}
+                      {f.name}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              )}
             </SelectContent>
           </Select>
         </div>
@@ -85,13 +128,19 @@ export function RuleNodeEditor({ node, factors, onChange, onRemove, depth = 0 }:
         <div className="w-[150px]">
           <Select
             value={node.hedge ?? NONE}
-            onValueChange={(v) => onChange({ ...node, hedge: v === NONE ? undefined : (v as HedgeType) })}
+            onValueChange={(v) =>
+              onChange({ ...node, hedge: v === NONE ? undefined : (v as HedgeType) })
+            }
           >
             <SelectTrigger className="h-8 text-xs">
               <SelectValue placeholder="modificador" />
             </SelectTrigger>
             <SelectContent>
-              {HEDGE_OPTIONS.map((h) => <SelectItem key={h} value={h}>{HEDGE_LABELS[h]}</SelectItem>)}
+              {HEDGE_OPTIONS.map((h) => (
+                <SelectItem key={h} value={h}>
+                  {HEDGE_LABELS[h]}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
         </div>
@@ -104,12 +153,21 @@ export function RuleNodeEditor({ node, factors, onChange, onRemove, depth = 0 }:
               <SelectValue placeholder="Nivel…" />
             </SelectTrigger>
             <SelectContent>
-              {LINGUISTIC_OPTIONS.map((lv) => <SelectItem key={lv} value={lv}>{lv}</SelectItem>)}
+              {LINGUISTIC_OPTIONS.map((lv) => (
+                <SelectItem key={lv} value={lv}>
+                  {lv}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
         </div>
         {onRemove && (
-          <Button size="icon" variant="ghost" className="size-6 text-red-500 hover:text-red-700" onClick={onRemove}>
+          <Button
+            size="icon"
+            variant="ghost"
+            className="size-6 text-red-500 hover:text-red-700"
+            onClick={onRemove}
+          >
             <Trash2 className="size-3" />
           </Button>
         )}
@@ -131,6 +189,7 @@ export function RuleNodeEditor({ node, factors, onChange, onRemove, depth = 0 }:
         <RuleNodeEditor
           node={node.child}
           factors={factors}
+          symbolicVars={symbolicVars}
           depth={depth + 1}
           onChange={(child) => onChange({ type: 'NOT', child })}
         />
@@ -142,20 +201,22 @@ export function RuleNodeEditor({ node, factors, onChange, onRemove, depth = 0 }:
   const color = node.type === 'AND' ? 'text-blue-700' : 'text-orange-600';
 
   const addTerm = () => {
-    const newChild: RuleNodeTerm = { type: 'TERM', factorId: '', linguisticValue: 'Deficiente' };
-    onChange({ ...node, children: [...node.children, newChild] } as RuleNodeAnd | RuleNodeOr);
+    onChange({ ...node, children: [...node.children, emptyTerm()] } as RuleNodeAnd | RuleNodeOr);
   };
 
+  // Los grupos nacen con un término: un AND vacío dispararía con μ = 1 (el backend lo rechaza)
   const addGroup = (t: 'AND' | 'OR' | 'NOT') => {
     const newChild: RuleNode =
-      t === 'NOT'
-        ? { type: 'NOT', child: { type: 'TERM', factorId: '', linguisticValue: 'Deficiente' } }
-        : { type: t, children: [] };
+      t === 'NOT' ? { type: 'NOT', child: emptyTerm() } : { type: t, children: [emptyTerm()] };
     onChange({ ...node, children: [...node.children, newChild] } as RuleNodeAnd | RuleNodeOr);
   };
+  const lastChild = node.children.length <= 1;
 
   return (
-    <div style={{ marginLeft: indent }} className="rounded border border-dashed border-border p-2 space-y-2">
+    <div
+      style={{ marginLeft: indent }}
+      className="rounded border border-dashed border-border p-2 space-y-2"
+    >
       <div className="flex items-center gap-2">
         <span className={`text-xs font-bold uppercase ${color}`}>{node.type}</span>
         {onRemove && (
@@ -166,19 +227,26 @@ export function RuleNodeEditor({ node, factors, onChange, onRemove, depth = 0 }:
       </div>
       {node.children.map((child, i) => (
         <RuleNodeEditor
+          // biome-ignore lint/suspicious/noArrayIndexKey: Hijos del árbol de reglas sin id; el índice es su posición lógica dentro del nodo
           key={i}
           node={child}
           factors={factors}
+          symbolicVars={symbolicVars}
           depth={0}
           onChange={(updated) => {
             const updated_children = [...node.children];
             updated_children[i] = updated;
             onChange({ ...node, children: updated_children } as RuleNodeAnd | RuleNodeOr);
           }}
-          onRemove={() => {
-            const updated_children = node.children.filter((_, idx) => idx !== i);
-            onChange({ ...node, children: updated_children } as RuleNodeAnd | RuleNodeOr);
-          }}
+          // No se permite vaciar un grupo: para quitar el último término se elimina el grupo
+          onRemove={
+            lastChild
+              ? undefined
+              : () => {
+                  const updated_children = node.children.filter((_, idx) => idx !== i);
+                  onChange({ ...node, children: updated_children } as RuleNodeAnd | RuleNodeOr);
+                }
+          }
         />
       ))}
       <div className="flex gap-1 flex-wrap">

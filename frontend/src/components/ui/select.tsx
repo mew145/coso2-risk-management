@@ -1,7 +1,7 @@
 import { Select as BaseSelect } from '@base-ui/react/select';
+import { cn } from '@lib/utils';
 import { Check, ChevronDown } from 'lucide-react';
 import { forwardRef, type ReactNode } from 'react';
-import { cn } from '@lib/utils';
 
 // ─── Root ─────────────────────────────────────────────────────────────────────
 
@@ -15,7 +15,12 @@ interface SelectProps {
 
 export function Select({ value, onValueChange, children, disabled, name }: SelectProps) {
   return (
-    <BaseSelect.Root value={value} onValueChange={(v) => onValueChange((v as string) ?? '')} disabled={disabled} name={name}>
+    <BaseSelect.Root
+      value={value}
+      onValueChange={(v) => onValueChange((v as string) ?? '')}
+      disabled={disabled}
+      name={name}
+    >
       {children}
     </BaseSelect.Root>
   );
@@ -24,27 +29,31 @@ export function Select({ value, onValueChange, children, disabled, name }: Selec
 // ─── Trigger ──────────────────────────────────────────────────────────────────
 
 interface SelectTriggerProps {
+  id?: string;
   className?: string;
   children: ReactNode;
 }
 
-export const SelectTrigger = forwardRef<HTMLButtonElement, SelectTriggerProps>(({ className, children }, ref) => (
-  <BaseSelect.Trigger
-    ref={ref}
-    className={cn(
-      'flex h-10 w-full items-center justify-between rounded-md border border-input bg-background px-3 py-2 text-sm',
-      'ring-offset-background focus:outline-none focus:ring-2 focus:ring-[#E8A838]/40 focus:border-[#E8A838]/60',
-      'disabled:cursor-not-allowed disabled:opacity-50 transition-colors',
-      '[&>span]:line-clamp-1',
-      className,
-    )}
-  >
-    {children}
-    <BaseSelect.Icon className="ml-2 shrink-0 opacity-60">
-      <ChevronDown className="size-4" />
-    </BaseSelect.Icon>
-  </BaseSelect.Trigger>
-));
+export const SelectTrigger = forwardRef<HTMLButtonElement, SelectTriggerProps>(
+  ({ id, className, children }, ref) => (
+    <BaseSelect.Trigger
+      id={id}
+      ref={ref}
+      className={cn(
+        'flex h-10 w-full items-center justify-between rounded-md border border-input bg-background px-3 py-2 text-sm',
+        'ring-offset-background focus:outline-none focus:ring-2 focus:ring-[#E8A838]/40 focus:border-[#E8A838]/60',
+        'disabled:cursor-not-allowed disabled:opacity-50 transition-colors',
+        '[&>span]:line-clamp-1',
+        className,
+      )}
+    >
+      {children}
+      <BaseSelect.Icon className="ml-2 shrink-0 opacity-60">
+        <ChevronDown className="size-4" />
+      </BaseSelect.Icon>
+    </BaseSelect.Trigger>
+  ),
+);
 SelectTrigger.displayName = 'SelectTrigger';
 
 // ─── Value (placeholder) ──────────────────────────────────────────────────────
@@ -65,7 +74,8 @@ export function SelectValue({ placeholder, className, displayMap }: SelectValueP
     <BaseSelect.Value className={cn('truncate text-left', className)}>
       {(value) => {
         const v = (value as string) ?? '';
-        if (!v) return <span className="text-muted-foreground">{placeholder ?? 'Selecciona…'}</span>;
+        if (!v)
+          return <span className="text-muted-foreground">{placeholder ?? 'Selecciona…'}</span>;
         return <span className="text-foreground truncate">{displayMap ? displayMap(v) : v}</span>;
       }}
     </BaseSelect.Value>
@@ -93,9 +103,7 @@ export function SelectContent({ children, className }: SelectContentProps) {
             className,
           )}
         >
-          <BaseSelect.List>
-            {children}
-          </BaseSelect.List>
+          <BaseSelect.List>{children}</BaseSelect.List>
         </BaseSelect.Popup>
       </BaseSelect.Positioner>
     </BaseSelect.Portal>
@@ -111,27 +119,27 @@ interface SelectItemProps {
   disabled?: boolean;
 }
 
-export const SelectItem = forwardRef<HTMLDivElement, SelectItemProps>(({ value, children, className, disabled }, ref) => (
-  <BaseSelect.Item
-    ref={ref}
-    value={value}
-    disabled={disabled}
-    className={cn(
-      'relative flex w-full cursor-pointer select-none items-center rounded-sm py-1.5 pl-8 pr-2 text-sm outline-none',
-      'data-[highlighted]:bg-[#1B3A5C] data-[highlighted]:text-white',
-      'data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
-      'transition-colors',
-      className,
-    )}
-  >
-    <BaseSelect.ItemIndicator className="absolute left-2 flex size-4 items-center justify-center">
-      <Check className="size-4" />
-    </BaseSelect.ItemIndicator>
-    <BaseSelect.ItemText>
-      {children}
-    </BaseSelect.ItemText>
-  </BaseSelect.Item>
-));
+export const SelectItem = forwardRef<HTMLDivElement, SelectItemProps>(
+  ({ value, children, className, disabled }, ref) => (
+    <BaseSelect.Item
+      ref={ref}
+      value={value}
+      disabled={disabled}
+      className={cn(
+        'relative flex w-full cursor-pointer select-none items-center rounded-sm py-1.5 pl-8 pr-2 text-sm outline-none',
+        'data-[highlighted]:bg-[#1B3A5C] data-[highlighted]:text-white',
+        'data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
+        'transition-colors',
+        className,
+      )}
+    >
+      <BaseSelect.ItemIndicator className="absolute left-2 flex size-4 items-center justify-center">
+        <Check className="size-4" />
+      </BaseSelect.ItemIndicator>
+      <BaseSelect.ItemText>{children}</BaseSelect.ItemText>
+    </BaseSelect.Item>
+  ),
+);
 SelectItem.displayName = 'SelectItem';
 
 // ─── Group / Label / Separator ────────────────────────────────────────────────
@@ -140,7 +148,13 @@ export function SelectGroup({ children, className }: { children: ReactNode; clas
   return <BaseSelect.Group className={cn('py-1', className)}>{children}</BaseSelect.Group>;
 }
 
-export function SelectGroupLabel({ children, className }: { children: ReactNode; className?: string }) {
+export function SelectGroupLabel({
+  children,
+  className,
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
   return (
     <BaseSelect.GroupLabel
       className={cn(

@@ -1,20 +1,20 @@
-import { useCallback, useEffect, useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { ErrorMessage } from '@components/shared/ErrorMessage';
+import { LoadingSpinner } from '@components/shared/LoadingSpinner';
+import { Button } from '@components/ui/button';
+import { FilterBar } from '@components/ui/FilterBar';
+import { Input } from '@components/ui/input';
+import { KpiCard } from '@components/ui/KpiCard';
+import { Label } from '@components/ui/label';
+import { PageHead } from '@components/ui/PageHead';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
-import { Link } from 'react-router-dom';
-import { Loader2, Plus, Pencil, Trash2, X } from 'lucide-react';
 import { api } from '@lib/api';
 import { useAuthStore } from '@stores/authStore';
-import { Button } from '@components/ui/button';
-import { Input } from '@components/ui/input';
-import { Label } from '@components/ui/label';
-import { LoadingSpinner } from '@components/shared/LoadingSpinner';
-import { ErrorMessage } from '@components/shared/ErrorMessage';
-import { PageHead } from '@components/ui/PageHead';
-import { FilterBar } from '@components/ui/FilterBar';
-import { KpiCard } from '@components/ui/KpiCard';
-import type { ApiResponse, PaginatedResult, Client } from '../../types/index.js';
+import { Loader2, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { Link } from 'react-router-dom';
+import { z } from 'zod';
+import type { ApiResponse, Client, PaginatedResult } from '../../types/index.js';
 
 const PAGE_SIZE = 25;
 
@@ -55,27 +55,30 @@ export default function ClientsPage() {
   const [editingClient, setEditingClient] = useState<Client | null>(null);
   const [deletingClient, setDeletingClient] = useState<Client | null>(null);
 
-  const fetchClients = useCallback(async (cursor?: string) => {
-    setLoading(true);
-    setError(null);
-    try {
-      const params = new URLSearchParams();
-      if (cursor) params.set('cursor', cursor);
-      params.set('limit', String(PAGE_SIZE));
-      if (search.trim()) params.set('search', search.trim());
+  const fetchClients = useCallback(
+    async (cursor?: string) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const params = new URLSearchParams();
+        if (cursor) params.set('cursor', cursor);
+        params.set('limit', String(PAGE_SIZE));
+        if (search.trim()) params.set('search', search.trim());
 
-      const { data } = await api.get<ApiResponse<PaginatedResult<Client>>>(`/clients?${params}`);
-      if (data.success && data.data) {
-        setClients(data.data.items);
-        setTotalCount(data.data.totalCount);
-        setNextCursor(data.data.nextCursor);
+        const { data } = await api.get<ApiResponse<PaginatedResult<Client>>>(`/clients?${params}`);
+        if (data.success && data.data) {
+          setClients(data.data.items);
+          setTotalCount(data.data.totalCount);
+          setNextCursor(data.data.nextCursor);
+        }
+      } catch {
+        setError('Error al cargar empresas');
+      } finally {
+        setLoading(false);
       }
-    } catch {
-      setError('Error al cargar empresas');
-    } finally {
-      setLoading(false);
-    }
-  }, [search]);
+    },
+    [search],
+  );
 
   useEffect(() => {
     setCursors([undefined]);
@@ -106,7 +109,10 @@ export default function ClientsPage() {
       setDeletingClient(null);
       fetchClients(cursors[currentPage]);
     } catch (err: unknown) {
-      setError((err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? 'Error al eliminar');
+      setError(
+        (err as { response?: { data?: { message?: string } } })?.response?.data?.message ??
+          'Error al eliminar',
+      );
       setDeletingClient(null);
     }
   };
@@ -138,11 +144,7 @@ export default function ClientsPage() {
       {/* KPI cards */}
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <KpiCard label="Total empresas" value={totalCount} />
-        <KpiCard
-          label="Sectores únicos"
-          value={sectors}
-          delta="En vista actual"
-        />
+        <KpiCard label="Sectores únicos" value={sectors} delta="En vista actual" />
         <KpiCard
           label="Con contacto registrado"
           value={clients.filter((c) => c.contactPerson).length}
@@ -217,7 +219,9 @@ export default function ClientsPage() {
                         </Link>
                       </div>
                     </td>
-                    <td className="px-4 py-3 font-mono text-[12px] text-[var(--ds-fg-muted)]">{c.nit}</td>
+                    <td className="px-4 py-3 font-mono text-[12px] text-[var(--ds-fg-muted)]">
+                      {c.nit}
+                    </td>
                     <td className="px-4 py-3 text-[var(--ds-fg-muted)]">
                       {c.sector ? (
                         <span
@@ -226,15 +230,20 @@ export default function ClientsPage() {
                         >
                           {c.sector}
                         </span>
-                      ) : '—'}
+                      ) : (
+                        '—'
+                      )}
                     </td>
-                    <td className="px-4 py-3 text-[var(--ds-fg-muted)]">{c.contactPerson ?? '—'}</td>
+                    <td className="px-4 py-3 text-[var(--ds-fg-muted)]">
+                      {c.contactPerson ?? '—'}
+                    </td>
                     <td className="px-4 py-3 text-[var(--ds-fg-muted)]">{c.phone ?? '—'}</td>
                     <td className="px-4 py-3 text-[var(--ds-fg-muted)]">{c.email ?? '—'}</td>
                     {canManage && (
                       <td className="px-4 py-3">
                         <div className="flex items-center justify-end gap-1">
                           <button
+                            type="button"
                             title="Editar"
                             onClick={() => setEditingClient(c)}
                             className="rounded-md p-1.5 text-[var(--ds-fg-muted)] hover:bg-[var(--ds-hover)] hover:text-[var(--ds-fg)] transition-colors"
@@ -242,6 +251,7 @@ export default function ClientsPage() {
                             <Pencil className="size-4" />
                           </button>
                           <button
+                            type="button"
                             title="Eliminar"
                             onClick={() => setDeletingClient(c)}
                             className="rounded-md p-1.5 hover:bg-[var(--ds-hover)] transition-colors"
@@ -268,10 +278,20 @@ export default function ClientsPage() {
               Página {currentPage + 1} de {totalPages || 1}
             </span>
             <div className="flex gap-2">
-              <Button variant="outline" size="sm" onClick={goPrevPage} disabled={currentPage === 0 || loading}>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={goPrevPage}
+                disabled={currentPage === 0 || loading}
+              >
                 Anterior
               </Button>
-              <Button variant="outline" size="sm" onClick={goNextPage} disabled={!nextCursor || loading}>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={goNextPage}
+                disabled={!nextCursor || loading}
+              >
                 Siguiente
               </Button>
             </div>
@@ -302,9 +322,12 @@ export default function ClientsPage() {
         />
       )}
       {deletingClient && (
+        // biome-ignore lint/a11y/useKeyWithClickEvents: Backdrop de modal: el clic fuera es atajo de mouse; el cierre por teclado está en los botones Cancelar/Cerrar del diálogo
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-          onClick={(e) => { if (e.target === e.currentTarget) setDeletingClient(null); }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setDeletingClient(null);
+          }}
           role="dialog"
           aria-modal="true"
         >
@@ -314,11 +337,16 @@ export default function ClientsPage() {
           >
             <h2 className="text-[16px] font-semibold text-[var(--ds-fg)]">Eliminar empresa</h2>
             <p className="mt-2 text-[13px] text-[var(--ds-fg-muted)]">
-              ¿Está seguro de que desea eliminar <strong>{deletingClient.businessName}</strong>? Esta acción no se puede deshacer.
+              ¿Está seguro de que desea eliminar <strong>{deletingClient.businessName}</strong>?
+              Esta acción no se puede deshacer.
             </p>
             <div className="mt-6 flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setDeletingClient(null)}>Cancelar</Button>
-              <Button variant="destructive" onClick={handleDelete}>Eliminar</Button>
+              <Button variant="outline" onClick={() => setDeletingClient(null)}>
+                Cancelar
+              </Button>
+              <Button variant="destructive" onClick={handleDelete}>
+                Eliminar
+              </Button>
             </div>
           </div>
         </div>
@@ -342,7 +370,11 @@ function ClientFormModal({
   const [submitting, setSubmitting] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
 
-  const { register, handleSubmit, formState: { errors } } = useForm<ClientInput>({
+  const {
+    register,
+    handleSubmit,
+    formState: { errors },
+  } = useForm<ClientInput>({
     resolver: zodResolver(clientSchema),
     defaultValues: client
       ? {
@@ -365,16 +397,22 @@ function ClientFormModal({
       else await api.post('/clients', data);
       onSuccess();
     } catch (err: unknown) {
-      setApiError((err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? 'Error al guardar');
+      setApiError(
+        (err as { response?: { data?: { message?: string } } })?.response?.data?.message ??
+          'Error al guardar',
+      );
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: Backdrop de modal: el clic fuera es atajo de mouse; el cierre por teclado está en los botones Cancelar/Cerrar del diálogo
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       role="dialog"
       aria-modal="true"
     >
@@ -387,6 +425,7 @@ function ClientFormModal({
             {isEdit ? 'Editar Empresa' : 'Nueva Empresa'}
           </h2>
           <button
+            type="button"
             onClick={onClose}
             className="rounded-md p-1 text-[var(--ds-fg-muted)] hover:text-[var(--ds-fg)] transition-colors"
             aria-label="Cerrar"
@@ -401,49 +440,79 @@ function ClientFormModal({
           <div>
             <Label htmlFor="businessName">Razón Social *</Label>
             <Input id="businessName" {...register('businessName')} className="mt-1" />
-            {errors.businessName && <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">{errors.businessName.message}</p>}
+            {errors.businessName && (
+              <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">
+                {errors.businessName.message}
+              </p>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-4">
             <div>
               <Label htmlFor="nit">NIT *</Label>
               <Input id="nit" {...register('nit')} className="mt-1" />
-              {errors.nit && <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">{errors.nit.message}</p>}
+              {errors.nit && (
+                <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">
+                  {errors.nit.message}
+                </p>
+              )}
             </div>
             <div>
               <Label htmlFor="sector">Sector *</Label>
               <Input id="sector" {...register('sector')} className="mt-1" />
-              {errors.sector && <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">{errors.sector.message}</p>}
+              {errors.sector && (
+                <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">
+                  {errors.sector.message}
+                </p>
+              )}
             </div>
           </div>
 
           <div>
             <Label htmlFor="address">Dirección *</Label>
             <Input id="address" {...register('address')} className="mt-1" />
-            {errors.address && <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">{errors.address.message}</p>}
+            {errors.address && (
+              <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">
+                {errors.address.message}
+              </p>
+            )}
           </div>
 
           <div>
             <Label htmlFor="contactPerson">Contacto *</Label>
             <Input id="contactPerson" {...register('contactPerson')} className="mt-1" />
-            {errors.contactPerson && <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">{errors.contactPerson.message}</p>}
+            {errors.contactPerson && (
+              <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">
+                {errors.contactPerson.message}
+              </p>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-4">
             <div>
               <Label htmlFor="phone">Teléfono *</Label>
               <Input id="phone" {...register('phone')} className="mt-1" />
-              {errors.phone && <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">{errors.phone.message}</p>}
+              {errors.phone && (
+                <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">
+                  {errors.phone.message}
+                </p>
+              )}
             </div>
             <div>
               <Label htmlFor="email">Email *</Label>
               <Input id="email" type="email" {...register('email')} className="mt-1" />
-              {errors.email && <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">{errors.email.message}</p>}
+              {errors.email && (
+                <p className="mt-1 text-[11.5px] text-[var(--color-status-red)]">
+                  {errors.email.message}
+                </p>
+              )}
             </div>
           </div>
 
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={onClose}>Cancelar</Button>
+            <Button type="button" variant="outline" onClick={onClose}>
+              Cancelar
+            </Button>
             <Button
               type="submit"
               disabled={submitting}

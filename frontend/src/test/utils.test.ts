@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
 import { cn, resolveAvatarUrl } from '@lib/utils';
+import { describe, expect, it } from 'vitest';
 
 describe('cn (className merge)', () => {
   it('concatena strings simples', () => {
