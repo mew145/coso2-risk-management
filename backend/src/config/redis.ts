@@ -21,3 +21,11 @@ export function getRedisClient(): Redis {
   }
   return redisClient;
 }
+
+/** Cierra la conexión si se abrió (scripts CLI: sin esto el proceso no termina). */
+export async function closeRedis(): Promise<void> {
+  if (!redisClient) return;
+  const c = redisClient;
+  redisClient = null;
+  await c.quit().catch(() => c.disconnect());
+}

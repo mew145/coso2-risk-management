@@ -12,6 +12,7 @@
  */
 import 'dotenv/config';
 import { prisma } from '../src/config/prisma.js';
+import { closeRedis } from '../src/config/redis.js';
 import { syncKnowledgeBase, rediagnoseAll } from '../src/modules/expert/knowledge-base-sync.js';
 import { expertService } from '../src/modules/expert/expert.service.js';
 
@@ -42,4 +43,4 @@ async function main() {
 
 main()
   .catch((e) => { console.error(e); process.exitCode = 1; })
-  .finally(() => prisma.$disconnect());
+  .finally(() => Promise.all([prisma.$disconnect(), closeRedis()]));

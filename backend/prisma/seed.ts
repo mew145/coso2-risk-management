@@ -13,6 +13,7 @@ import {
   type DeficiencyType as DeficiencyTypeStr,
 } from '../src/modules/expert/engine/cgr-engine.js';
 import { computeRiskLevel } from '../src/modules/risks/risk.repository.js';
+import { closeRedis } from '../src/config/redis.js';
 import { syncKnowledgeBase, rediagnoseAll } from '../src/modules/expert/knowledge-base-sync.js';
 import { loadCatalogV2, type CatalogoV2 } from './catalog-v2.js';
 
@@ -1605,4 +1606,4 @@ async function seedErmLayer() {
 
 main()
   .catch((e) => { console.error('❌ Error:', e); process.exit(1); })
-  .finally(() => prisma.$disconnect());
+  .finally(() => Promise.all([prisma.$disconnect(), closeRedis()]));
