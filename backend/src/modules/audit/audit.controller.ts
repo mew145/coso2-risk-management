@@ -36,6 +36,37 @@ export class AuditLogController {
       next(err);
     }
   }
+
+  async verify(_req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const result = await auditLogService.verify();
+      res.json(successResponse(result, 'Verificación de integridad completada'));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async stats(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { dateFrom, dateTo } = req.query as { dateFrom?: string; dateTo?: string };
+      const result = await auditLogService.getStats(dateFrom, dateTo);
+      res.json(successResponse(result, 'Estadísticas de auditoría obtenidas'));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async entityHistory(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const entityType = req.params.entityType as string;
+      const entityId = req.params.entityId as string;
+      const { cursor, limit } = req.query as { cursor?: string; limit?: number };
+      const result = await auditLogService.getEntityHistory(entityType, entityId, cursor, limit ? Number(limit) : undefined);
+      res.json(successResponse(result, 'Historial de la entidad obtenido'));
+    } catch (err) {
+      next(err);
+    }
+  }
 }
 
 export const auditLogController = new AuditLogController();

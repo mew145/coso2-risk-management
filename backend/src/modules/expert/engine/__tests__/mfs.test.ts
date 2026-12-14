@@ -36,6 +36,11 @@ describe('trapezoidalMF', () => {
     expect(trapezoidalMF(0.6, [0.2, 0.4, 0.6, 0.8])).toBe(1);
   });
 
+  it('returns 1 at universe edges for shoulder trapezoids', () => {
+    expect(trapezoidalMF(0, [0, 0, 0.24, 0.44])).toBe(1);
+    expect(trapezoidalMF(1, [0.57, 0.77, 1, 1])).toBe(1);
+  });
+
   it('returns 0 outside support', () => {
     expect(trapezoidalMF(0.1, [0.2, 0.4, 0.6, 0.8])).toBe(0);
     expect(trapezoidalMF(0.9, [0.2, 0.4, 0.6, 0.8])).toBe(0);

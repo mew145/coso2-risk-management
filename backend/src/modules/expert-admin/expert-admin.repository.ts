@@ -1,4 +1,5 @@
 import { prisma } from '../../config/prisma.js';
+import type { Prisma } from '../../generated/prisma/client.js';
 import type {
   UpsertMFInput,
   UpsertOutputMFInput,
@@ -11,9 +12,12 @@ import type {
 
 const mfSelect = { id: true, factorId: true, name: true, type: true, parameters: true, createdAt: true, updatedAt: true } as const;
 const outputMFSelect = { id: true, componentId: true, name: true, type: true, parameters: true, createdAt: true, updatedAt: true } as const;
-const ruleSelect = { id: true, componentId: true, antecedents: true, consequent: true, weight: true, isActive: true, createdAt: true, updatedAt: true } as const;
-const engineConfigSelect = { id: true, componentId: true, tNorm: true, tConorm: true, defuzzMethod: true, aggregationOperator: true, createdAt: true, updatedAt: true } as const;
-const recRuleSelect = { id: true, name: true, scope: true, scopeId: true, antecedents: true, templateEs: true, severity: true, minMu: true, isActive: true, createdAt: true, updatedAt: true } as const;
+const ruleSelect = { id: true, componentId: true, code: true, source: true, scope: true, antecedents: true, consequent: true, weight: true, isActive: true, adminOverride: true, createdAt: true, updatedAt: true } as const;
+const engineConfigSelect = { id: true, componentId: true, tNorm: true, tConorm: true, defuzzMethod: true, cgrBinaryThreshold: true, createdAt: true, updatedAt: true } as const;
+const recRuleSelect = { id: true, name: true, scope: true, scopeId: true, antecedents: true, templateEs: true, severity: true, minMu: true, source: true, isActive: true, createdAt: true, updatedAt: true } as const;
+
+/** Cliente Prisma o de transacción: permite escribir mutación + AuditLog atómicamente. */
+type Db = Prisma.TransactionClient;
 
 export const expertAdminRepository = {
   // ─── MFs for factors ────────────────────────────────────────────────────────
@@ -22,12 +26,12 @@ export const expertAdminRepository = {
     return prisma.membershipFunctionConfig.findMany({ where: { factorId }, select: mfSelect, orderBy: { name: 'asc' } });
   },
 
-  async upsertMF(data: UpsertMFInput) {
-    const existing = await prisma.membershipFunctionConfig.findFirst({ where: { factorId: data.factorId, name: data.name }, select: mfSelect });
+  async upsertMF(data: UpsertMFInput, db: Db = prisma) {
+    const existing = await db.membershipFunctionConfig.findFirst({ where: { factorId: data.factorId, name: data.name }, select: mfSelect });
     if (existing) {
-      return prisma.membershipFunctionConfig.update({ where: { id: existing.id }, data: { type: data.type, parameters: data.parameters }, select: mfSelect });
+      return db.membershipFunctionConfig.update({ where: { id: existing.id }, data: { type: data.type, parameters: data.parameters }, select: mfSelect });
     }
-    return prisma.membershipFunctionConfig.create({ data: { factorId: data.factorId, name: data.name, type: data.type, parameters: data.parameters }, select: mfSelect });
+    return db.membershipFunctionConfig.create({ data: { factorId: data.factorId, name: data.name, type: data.type, parameters: data.parameters }, select: mfSelect });
   },
 
   // ─── Output MFs for components ───────────────────────────────────────────────
@@ -36,8 +40,8 @@ export const expertAdminRepository = {
     return prisma.componentOutputMF.findMany({ where: { componentId }, select: outputMFSelect, orderBy: { name: 'asc' } });
   },
 
-  upsertOutputMF(data: UpsertOutputMFInput) {
-    return prisma.componentOutputMF.upsert({
+  upsertOutputMF(data: UpsertOutputMFInput, db: Db = prisma) {
+    return db.componentOutputMF.upsert({
       where: { componentId_name: { componentId: data.componentId, name: data.name } },
       create: { componentId: data.componentId, name: data.name, type: data.type, parameters: data.parameters },
       update: { type: data.type, parameters: data.parameters },
@@ -47,18 +51,34 @@ export const expertAdminRepository = {
 
   // ─── Fuzzy Rules ─────────────────────────────────────────────────────────────
 
+  /** Reglas PROPIAS de un componente (scope COMPONENTE). Las genéricas/PCI se listan aparte. */
   findRulesByComponent(componentId: string) {
-    return prisma.fuzzyRule.findMany({ where: { componentId }, select: ruleSelect, orderBy: { createdAt: 'asc' } });
+    return prisma.fuzzyRule.findMany({
+      where: { componentId, scope: { not: 'PCI' } },
+      select: ruleSelect,
+      orderBy: [{ code: 'asc' }, { createdAt: 'asc' }],
+    });
+  },
+
+  /** Base de conocimiento global: reglas genéricas (componentId null) y todas las de alcance PCI. */
+  findGenericRules() {
+    return prisma.fuzzyRule.findMany({
+      where: { OR: [{ componentId: null }, { scope: 'PCI' }] },
+      select: ruleSelect,
+      orderBy: [{ scope: 'asc' }, { code: 'asc' }, { createdAt: 'asc' }],
+    });
   },
 
   findRuleById(id: string) {
     return prisma.fuzzyRule.findUnique({ where: { id }, select: ruleSelect });
   },
 
-  createRule(data: CreateRuleInput) {
-    return prisma.fuzzyRule.create({
+  createRule(data: CreateRuleInput, db: Db = prisma) {
+    return db.fuzzyRule.create({
       data: {
         componentId: data.componentId,
+        scope: data.scope,
+        source: data.source ?? null,
         antecedents: data.antecedents as object,
         consequent: data.consequent as object,
         weight: data.weight,
@@ -67,21 +87,23 @@ export const expertAdminRepository = {
     });
   },
 
-  updateRule(id: string, data: UpdateRuleInput) {
-    return prisma.fuzzyRule.update({
+  updateRule(id: string, data: UpdateRuleInput & { adminOverride?: boolean }, db: Db = prisma) {
+    return db.fuzzyRule.update({
       where: { id },
       data: {
         ...(data.antecedents !== undefined && { antecedents: data.antecedents as object }),
         ...(data.consequent !== undefined && { consequent: data.consequent as object }),
         ...(data.weight !== undefined && { weight: data.weight }),
+        ...(data.source !== undefined && { source: data.source }),
         ...(data.isActive !== undefined && { isActive: data.isActive }),
+        ...(data.adminOverride !== undefined && { adminOverride: data.adminOverride }),
       },
       select: ruleSelect,
     });
   },
 
-  deleteRule(id: string) {
-    return prisma.fuzzyRule.delete({ where: { id } });
+  deleteRule(id: string, db: Db = prisma) {
+    return db.fuzzyRule.delete({ where: { id } });
   },
 
   // ─── Engine Config ────────────────────────────────────────────────────────────
@@ -90,9 +112,10 @@ export const expertAdminRepository = {
     return prisma.fuzzyEngineConfig.findUnique({ where: { componentId }, select: engineConfigSelect });
   },
 
-  upsertEngineConfig(data: UpsertEngineConfigInput) {
-    const { componentId, ...rest } = data;
-    return prisma.fuzzyEngineConfig.upsert({
+  upsertEngineConfig(data: UpsertEngineConfigInput, db: Db = prisma) {
+    // aggregationOperator es legacy (no usado por el motor v3): se ignora
+    const { componentId, aggregationOperator: _ignored, ...rest } = data;
+    return db.fuzzyEngineConfig.upsert({
       where: { componentId },
       create: { componentId, ...rest },
       update: rest,
@@ -102,31 +125,33 @@ export const expertAdminRepository = {
 
   // ─── Recommendation Rules ─────────────────────────────────────────────────────
 
+  /** Incluye las inactivas para que el ADMIN pueda reactivarlas. */
   findAllRecommendationRules() {
-    return prisma.recommendationRule.findMany({ where: { isActive: true }, select: recRuleSelect, orderBy: { createdAt: 'asc' } });
+    return prisma.recommendationRule.findMany({ select: recRuleSelect, orderBy: [{ isActive: 'desc' }, { createdAt: 'asc' }] });
   },
 
   findRecommendationRuleById(id: string) {
     return prisma.recommendationRule.findUnique({ where: { id }, select: recRuleSelect });
   },
 
-  createRecommendationRule(data: CreateRecommendationRuleInput) {
-    return prisma.recommendationRule.create({
+  createRecommendationRule(data: CreateRecommendationRuleInput, db: Db = prisma) {
+    return db.recommendationRule.create({
       data: {
         name: data.name,
         scope: data.scope,
-        scopeId: data.scopeId,
+        scopeId: data.scopeId ?? null,
         antecedents: data.antecedents as object,
         templateEs: data.templateEs,
         severity: data.severity,
         minMu: data.minMu,
+        source: data.source ?? null,
       },
       select: recRuleSelect,
     });
   },
 
-  updateRecommendationRule(id: string, data: UpdateRecommendationRuleInput) {
-    return prisma.recommendationRule.update({
+  updateRecommendationRule(id: string, data: UpdateRecommendationRuleInput, db: Db = prisma) {
+    return db.recommendationRule.update({
       where: { id },
       data: {
         ...(data.name !== undefined && { name: data.name }),
@@ -136,13 +161,14 @@ export const expertAdminRepository = {
         ...(data.templateEs !== undefined && { templateEs: data.templateEs }),
         ...(data.severity !== undefined && { severity: data.severity }),
         ...(data.minMu !== undefined && { minMu: data.minMu }),
+        ...(data.source !== undefined && { source: data.source }),
         ...(data.isActive !== undefined && { isActive: data.isActive }),
       },
       select: recRuleSelect,
     });
   },
 
-  deleteRecommendationRule(id: string) {
-    return prisma.recommendationRule.delete({ where: { id } });
+  deleteRecommendationRule(id: string, db: Db = prisma) {
+    return db.recommendationRule.delete({ where: { id } });
   },
 };

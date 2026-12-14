@@ -11,6 +11,7 @@ import type {
   ResetPasswordRequestInput,
   ResetPasswordInput,
   ChangePasswordInput,
+  SetPasswordInput,
   TotpVerifyInput,
   InviteUserInput,
   AcceptInviteInput,
@@ -107,6 +108,20 @@ export class AuthController {
       // Pasar sessionId actual para no auto-deslogear al usuario en este dispositivo
       await authService.changePassword(user.userId, currentPassword, newPassword, user.sessionId);
       res.json(successResponse(null, 'Contraseña actualizada exitosamente'));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * POST /auth/set-password — establece contraseña por primera vez (cuentas OAuth)
+   */
+  async setPassword(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const user = req.user!;
+      const { newPassword } = req.body as SetPasswordInput;
+      await authService.setPassword(user.userId, newPassword);
+      res.json(successResponse(null, 'Contraseña establecida exitosamente'));
     } catch (err) {
       next(err);
     }

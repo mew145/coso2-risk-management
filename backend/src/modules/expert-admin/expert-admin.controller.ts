@@ -2,6 +2,8 @@ import type { NextFunction, Request, Response } from 'express';
 import { successResponse } from '../../shared/dto/response.dto.js';
 import type { JwtPayload } from '../../middleware/auth.middleware.js';
 import { expertAdminService as svc } from './expert-admin.service.js';
+import { REGLAS_PRODUCCION_GCE018 } from '../expert/engine/knowledge-base/gce018-produccion.js';
+import { KB_VERSION } from '../expert/engine/knowledge-base/gce018.js';
 
 function getUser(req: Request): JwtPayload {
   return req.user as unknown as JwtPayload;
@@ -45,6 +47,12 @@ export const expertAdminController = {
       res.json(successResponse(data, 'Reglas fuzzy obtenidas'));
     } catch (err) { next(err); }
   },
+  async getGenericRules(_req: Request, res: Response, next: NextFunction) {
+    try {
+      const data = await svc.getGenericRules();
+      res.json(successResponse(data, 'Base de conocimiento G/CE-018 obtenida'));
+    } catch (err) { next(err); }
+  },
   async createRule(req: Request, res: Response, next: NextFunction) {
     try {
       const { userId } = getUser(req);
@@ -83,6 +91,10 @@ export const expertAdminController = {
   },
 
   // Recommendation Rules
+  // Reglas de producción (Tablas Nº 5, Nº 6 y p. 79): versionadas en código, solo lectura
+  getProductionRules(_req: Request, res: Response) {
+    res.json(successResponse({ kbVersion: KB_VERSION, reglas: REGLAS_PRODUCCION_GCE018 }, 'Reglas de producción obtenidas'));
+  },
   async getAllRecommendationRules(req: Request, res: Response, next: NextFunction) {
     try {
       const data = await svc.getAllRecommendationRules();
@@ -106,8 +118,8 @@ export const expertAdminController = {
   async deleteRecommendationRule(req: Request, res: Response, next: NextFunction) {
     try {
       const { userId } = getUser(req);
-      await svc.deleteRecommendationRule(req.params['id'] as string, userId);
-      res.json(successResponse(null, 'Regla de recomendación eliminada'));
+      const { soft } = await svc.deleteRecommendationRule(req.params['id'] as string, userId);
+      res.json(successResponse({ soft }, soft ? 'Regla de recomendación desactivada (tiene fuente: se conserva para la traza)' : 'Regla de recomendación eliminada'));
     } catch (err) { next(err); }
   },
 };

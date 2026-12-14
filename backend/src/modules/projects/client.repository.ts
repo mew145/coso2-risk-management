@@ -1,4 +1,7 @@
 import { prisma } from '../../config/prisma.js';
+import type { Prisma } from '../../generated/prisma/client.js';
+
+type Db = Prisma.TransactionClient;
 import { buildCursorArgs, buildPaginatedResult } from '../../shared/utils/pagination.js';
 
 const clientSelect = {
@@ -50,10 +53,15 @@ export class ClientRepository {
     });
   }
 
-  async findAll(search?: string, cursor?: string, limit = 25) {
+  /** `allowedProjectIds` null = sin filtro (roles globales); array = empresas con algún proyecto de esa lista. */
+  async findAll(search?: string, cursor?: string, limit = 25, allowedProjectIds: string[] | null = null) {
     const where: Record<string, unknown> = {
       deletedAt: null,
     };
+
+    if (allowedProjectIds) {
+      where.projects = { some: { id: { in: allowedProjectIds }, deletedAt: null } };
+    }
 
     if (search) {
       where.OR = [
@@ -85,8 +93,8 @@ export class ClientRepository {
     contactPerson?: string;
     phone?: string;
     email?: string;
-  }) {
-    return prisma.client.create({
+  }, db: Db = prisma) {
+    return db.client.create({
       data,
       select: clientSelect,
     });
@@ -100,16 +108,16 @@ export class ClientRepository {
     contactPerson: string | null;
     phone: string | null;
     email: string | null;
-  }>) {
-    return prisma.client.update({
+  }>, db: Db = prisma) {
+    return db.client.update({
       where: { id },
       data,
       select: clientSelect,
     });
   }
 
-  async softDelete(id: string) {
-    return prisma.client.update({
+  async softDelete(id: string, db: Db = prisma) {
+    return db.client.update({
       where: { id },
       data: { deletedAt: new Date() },
       select: clientSelect,

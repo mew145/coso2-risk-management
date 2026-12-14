@@ -1,41 +1,52 @@
-import { PrismaClient } from '../src/generated/prisma/client.js';
+import {
+  PrismaClient, DeficiencyType, SignificatividadDeficiencia, RiskNature, ReportStage, SamplingType,
+  ObjectiveCategory, EventType, RiskResponseStrategy, AppetiteLevel, RiskOrigin,
+} from '../src/generated/prisma/client.js';
 import { PrismaPg } from '@prisma/adapter-pg';
 import bcrypt from 'bcrypt';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import 'dotenv/config';
+import {
+  deriveDeficiencyType as deriveDeficiencyTypeStr,
+  classifyByCPO,
+  type DeficiencyType as DeficiencyTypeStr,
+} from '../src/modules/expert/engine/cgr-engine.js';
+import { computeRiskLevel } from '../src/modules/risks/risk.repository.js';
+import { syncKnowledgeBase, rediagnoseAll } from '../src/modules/expert/knowledge-base-sync.js';
+import { loadCatalogV2, type CatalogoV2 } from './catalog-v2.js';
+
+// --- Credenciales de seed (nunca hardcodeadas en produccion, nunca impresas en logs) ---
+const IS_PRODUCTION = process.env.NODE_ENV === 'production';
+const DEV_DEFAULT_ADMIN_PASSWORD = 'Admin@Delta2024!'; // solo dev/test (ver CLAUDE.md)
+const DEV_DEFAULT_DEMO_PASSWORD = 'Delta@2024!'; // solo dev/test
+const MIN_PROD_PASSWORD_LENGTH = 12;
+
+/** Password del admin: SEED_ADMIN_PASSWORD. En produccion es obligatoria y >= 12 caracteres. */
+function resolveAdminPassword(): string {
+  const fromEnv = process.env.SEED_ADMIN_PASSWORD?.trim();
+  if (IS_PRODUCTION) {
+    if (!fromEnv || fromEnv.length < MIN_PROD_PASSWORD_LENGTH) {
+      throw new Error(
+        `Seed abortado: en producción SEED_ADMIN_PASSWORD es obligatoria (mínimo ${MIN_PROD_PASSWORD_LENGTH} caracteres).`,
+      );
+    }
+    return fromEnv;
+  }
+  return fromEnv || DEV_DEFAULT_ADMIN_PASSWORD;
+}
+
+/** Usuarios demo: solo fuera de produccion y si SEED_DEMO_USERS !== 'false'. */
+const DEMO_USERS_ENABLED = !IS_PRODUCTION && process.env.SEED_DEMO_USERS !== 'false';
+
+/** Password de usuarios demo: SEED_DEMO_PASSWORD o default dev. */
+function resolveDemoPassword(): string {
+  return process.env.SEED_DEMO_PASSWORD?.trim() || DEV_DEFAULT_DEMO_PASSWORD;
+}
 
 const adapter = new PrismaPg({ connectionString: process.env['DATABASE_URL']! });
 const prisma = new PrismaClient({ adapter });
 
-type Pregunta = { order: number; text: string; subitems: string[] };
-type FactorNode = {
-  order: number;
-  name: string;
-  code?: string;
-  optimo: number;
-  preguntas?: Pregunta[];
-  factores?: FactorNode[];
-  sistemas?: FactorNode[];
-  subcomponentes?: FactorNode[];
-};
-type Formulario = {
-  code: string;
-  component: string;
-  optimoTotal: number;
-  factores?: FactorNode[];
-  subcomponentes?: FactorNode[];
-  preguntas?: Pregunta[];
-};
-type Canonical = { formularios: Formulario[] };
-
-const FORM_DESCRIPTIONS: Record<string, string> = {
-  'F-6209': 'Cuestionario para evaluar el componente Ambiente de Control',
-  'F-6210': 'Cuestionario para evaluar el componente Evaluación de Riesgos',
-  'F-6211': 'Cuestionario para evaluar el componente Actividades de Control',
-  'F-6212': 'Cuestionario para evaluar el componente Información y Comunicación',
-  'F-6213': 'Cuestionario para evaluar el componente Supervisión',
-};
 
 // ─── Deterministic pseudo-random (no Math.random → idempotent seed) ──────────
 function deterministicChoice(index: number, seed: number, choices: number[]): number {
@@ -92,6 +103,10 @@ async function seedResponsesForInstance(
     select: { id: true },
   });
   const componentIds = components.map((c) => c.id);
+  // G/CE-018 v2: eficacia 0/1 (§5.16.2 f). Plantillas CE/18 anteriores: escala 0-5 con umbral 3.
+  const tmpl = await prisma.questionnaireTemplate.findUnique({ where: { id: templateId }, select: { escala: true } });
+  const binaria = tmpl?.escala === 'BINARIA';
+  const umbral = binaria ? 1 : 3;
 
   const factors = await prisma.factor.findMany({
     where: { componentId: { in: componentIds } },
@@ -117,7 +132,26 @@ async function seedResponsesForInstance(
     });
     if (existing) continue;
 
-    const { designAnswer, complianceScore } = generateResponse(i, quality);
+    const gen = generateResponse(i, quality);
+    const designAnswer = gen.designAnswer;
+    const complianceScore = binaria && gen.complianceScore !== null ? (gen.complianceScore >= 3 ? 1 : 0) : gen.complianceScore;
+
+    // CGR — derivar deficiencyType (Tabla Nº 5)
+    const dtypeStr = deriveDeficiencyTypeStr(designAnswer, complianceScore, umbral);
+    const deficiencyType = dtypeStr
+      ? (DeficiencyType[dtypeStr as DeficiencyTypeStr] ?? null)
+      : null;
+
+    // CGR § 6.3 — complianceTests para ~30% de respuestas SI
+    const includeCT = designAnswer === 'SI' && (i % 3 === 0);
+    const complianceTests = includeCT
+      ? {
+          aplicaron: 'Se aplicaron las actividades de control conforme al procedimiento aprobado.',
+          comoSeLlevaron: 'Revisión periódica con muestreo aleatorio sobre operaciones del período.',
+          quienRealizo: `${auditorName} — pruebas de cumplimiento individualizadas`,
+        }
+      : null;
+
     const response = await prisma.questionResponse.create({
       data: {
         instanceId,
@@ -126,6 +160,8 @@ async function seedResponsesForInstance(
         complianceScore,
         doneBy: auditorName,
         workPaperRef: designAnswer === 'SI' ? `PT-${(i + 1).toString().padStart(3, '0')}` : null,
+        deficiencyType,
+        ...(complianceTests ? { complianceTests } : {}),
       },
     });
 
@@ -159,201 +195,163 @@ async function runExpertDiagnosisForInstance(instanceId: string, adminId: string
   }
 }
 
+/**
+ * Limpieza idempotente: borra los datos DEMO en orden de dependencia (FK) para
+ * que el seed sea re-ejecutable y reconstruya desde cero.
+ * NO toca: catálogo COSO (templates/components/factors/questions/subquestions),
+ * MFs/reglas/engine config, usuarios (preservados+upsert, referenciados por AuditLog),
+ * ni los AuditLog encadenados (seq != null, protegidos por el trigger append-only).
+ */
+async function cleanDemoData() {
+  console.log('\n🧹 Limpiando datos demo previos (idempotente)...');
+  await prisma.$transaction([
+    prisma.subQuestionCheck.deleteMany({}),
+    prisma.kRIHistory.deleteMany({}),
+    prisma.kRI.deleteMany({}),
+    prisma.mitigationPlan.deleteMany({}),
+    prisma.risk.deleteMany({}),                 // refs objective/riskEvent/deficiency/project/component
+    prisma.riskEvent.deleteMany({}),
+    prisma.objective.deleteMany({}),
+    prisma.controlDeficiency.deleteMany({}),    // refs questionResponse (risk.sourceDeficiencyId ya borrado)
+    prisma.samplingProcedure.deleteMany({}),
+    prisma.expertDiagnosis.deleteMany({}),
+    prisma.workflowTransition.deleteMany({}),
+    prisma.questionResponse.deleteMany({}),
+    prisma.questionnaireInstance.deleteMany({}),
+    prisma.projectAuditor.deleteMany({}),
+    prisma.riskAppetite.deleteMany({}),
+    prisma.auditProject.deleteMany({}),
+    prisma.client.deleteMany({}),
+    prisma.notification.deleteMany({}),
+    // Solo ruido de auditoría del seed (seq IS NULL). Los eslabones encadenados los
+    // protege el trigger append-only y son históricos: no se tocan.
+    prisma.auditLog.deleteMany({ where: { seq: null } }),
+  ]);
+  console.log('  ✅ Datos demo previos eliminados (catálogo COSO, motor, usuarios y cadena de auditoría intactos)');
+}
+
 async function main() {
+  // Guard: el seed es DESTRUCTIVO (cleanDemoData hace deleteMany sobre datos de negocio).
+  if (process.env.NODE_ENV === 'production' && process.env.ALLOW_DESTRUCTIVE_SEED !== 'true') {
+    throw new Error(
+      'Seed abortado: NODE_ENV=production. El seed borra clientes, proyectos, instancias, respuestas, riesgos y diagnósticos. ' +
+        'Si realmente quieres ejecutarlo, define ALLOW_DESTRUCTIVE_SEED=true.',
+    );
+  }
+  console.warn('⚠️  ADVERTENCIA: este seed ELIMINA los datos demo/de negocio existentes (clientes, proyectos, instancias, respuestas, riesgos, diagnósticos) y los recarga.');
   console.log('🌱 Iniciando seed...');
 
   // ─── Admin ────────────────────────────────────────────────────────────────
-  const passwordHash = await bcrypt.hash('Admin@Delta2024!', 12);
+  const passwordHash = await bcrypt.hash(resolveAdminPassword(), 12);
   const admin = await prisma.user.findUnique({ where: { email: 'admin@deltaconsult.bo' } })
     ?? await prisma.user.create({
       data: { email: 'admin@deltaconsult.bo', passwordHash, fullName: 'Administrador Delta Consult', role: 'ADMIN', isActive: true },
     });
   console.log(`✅ Admin: ${admin.email}`);
 
-  // ─── Cargar JSON canónico ────────────────────────────────────────────────
-  const candidatePaths = [
-    resolve(process.cwd(), 'prisma/canonical-structure.json'),
-    resolve(process.cwd(), '../canonical-structure.json'),
-    resolve(process.cwd(), 'canonical-structure.json'),
-  ];
-  const jsonPath = candidatePaths.find((p) => {
-    try { readFileSync(p, 'utf8'); return true; } catch { return false; }
-  });
-  if (!jsonPath) {
-    throw new Error(`canonical-structure.json no encontrado. Buscado en: ${candidatePaths.join(', ')}`);
-  }
-  const canonical: Canonical = JSON.parse(readFileSync(jsonPath, 'utf8'));
-
-  for (const form of canonical.formularios) {
-    await seedFormulario(form);
+  // ─── Cuestionarios G/CE-018 v2 (F-6209..F-6213, 742 controles 0/1) ────────
+  // Fuente: prisma/canonical-structure-v2.json (validar con scripts/validate-canonical-v2.ts).
+  // Plantillas CE/18 anteriores, si existen, se renombran a <code>-CE18 (inactivas).
+  const catalogoV2 = JSON.parse(readFileSync(resolve(process.cwd(), 'prisma/canonical-structure-v2.json'), 'utf8')) as CatalogoV2;
+  for (const r of await loadCatalogV2(prisma, catalogoV2)) {
+    console.log(`✅ ${r.formulario} (G/CE-018 v2): ${r.accion} · ${r.factores} factores · ${r.controles} controles${r.legacyRenombrado ? ` · anterior → ${r.legacyRenombrado}` : ''}`);
   }
 
   await seedMembershipAndRules();
+
+  // Los datos demo dependen de los usuarios demo (gerente/supervisor/auditores): sin ellos no se siembran.
+  if (!DEMO_USERS_ENABLED) {
+    console.log(`
+Usuarios y datos demo omitidos (${IS_PRODUCTION ? 'NODE_ENV=production' : 'SEED_DEMO_USERS=false'}).`);
+    console.log(`Seed completado. Admin: ${admin.email} (password: SEED_ADMIN_PASSWORD${IS_PRODUCTION ? '' : ' o default dev'})`);
+    return;
+  }
+
+  await cleanDemoData();
   await seedDemoData(admin.id);
   await seedMassiveData(admin.id);
+  await seedAdditionalProjects(admin.id);
+  await seedCGRExtras(admin.id);
+  await seedErmLayer();
+
+  // Re-diagnóstico final ordenado: F-6209 (Ambiente de Control) primero, para que la regla
+  // GCE-AC de los demás formularios use el Ambiente de Control del proyecto (G/CE-018 p. 53).
+  const { expertService } = await import('../src/modules/expert/expert.service.js');
+  const rd = await rediagnoseAll(prisma, (id) => expertService.computeDiagnosis(id, admin.id));
+  console.log(`\n🧠 ${rd.ok} diagnósticos regenerados en orden G/CE-018 (F-6209 primero)${rd.fallidos.length ? ` · ${rd.fallidos.length} fallidos` : ''}`);
 
   console.log('\n🎉 Seed completado');
-  console.log('Admin:      admin@deltaconsult.bo / Admin@Delta2024!');
-  console.log('Gerente:    maria.flores@deltaconsult.bo / Delta@2024!');
-  console.log('Supervisor: carlos.mamani@deltaconsult.bo / Delta@2024!');
-  console.log('Auditor 1:  jose.gutierrez@deltaconsult.bo / Delta@2024!');
-  console.log('Auditor 2:  ana.quispe@deltaconsult.bo / Delta@2024!');
-  console.log('Auditor 3:  luis.torrico@deltaconsult.bo / Delta@2024!');
-  console.log('Consultor:  roberto.copa@deltaconsult.bo / Delta@2024!');
-}
-
-async function seedFormulario(form: Formulario) {
-  const template = await prisma.questionnaireTemplate.findUnique({ where: { formCode: form.code } })
-    ?? await prisma.questionnaireTemplate.create({
-      data: {
-        formCode: form.code,
-        name: form.component,
-        description: FORM_DESCRIPTIONS[form.code] ?? form.component,
-        isActive: true,
-      },
-    });
-
-  const component = await prisma.cosoComponent.findFirst({ where: { templateId: template.id } })
-    ?? await prisma.cosoComponent.create({
-      data: { name: form.component, orderIndex: 1, templateId: template.id },
-    });
-
-  const roots: FactorNode[] = form.factores
-    ?? form.subcomponentes
-    ?? (form.preguntas ? [{ order: 1, name: form.component, optimo: form.optimoTotal, preguntas: form.preguntas }] : []);
-
-  const totalOptimo = roots.reduce((s, n) => s + n.optimo, 0) || 1;
-
-  let factorCount = 0, questionCount = 0, subitemCount = 0;
-
-  for (let i = 0; i < roots.length; i++) {
-    const root = roots[i]!;
-    if (root.order == null) root.order = i + 1;
-    const res = await createFactorTree(root, component.id, null, totalOptimo);
-    factorCount += res.factors;
-    questionCount += res.questions;
-    subitemCount += res.subitems;
-  }
-
-  console.log(`✅ ${form.code} (${form.component}): ${factorCount} factores · ${questionCount} preguntas · ${subitemCount} sub-ítems`);
-}
-
-async function createFactorTree(
-  node: FactorNode,
-  componentId: string,
-  parentId: string | null,
-  siblingOptimoSum: number,
-): Promise<{ factors: number; questions: number; subitems: number }> {
-  const influence = parentId === null ? node.optimo / siblingOptimoSum : 0;
-
-  const existing = await prisma.factor.findFirst({ where: { componentId, name: node.name, parentId } });
-  const factor = existing ?? await prisma.factor.create({
-    data: {
-      name: node.name,
-      code: node.code ?? null,
-      optimalScore: node.optimo,
-      influence,
-      orderIndex: node.order,
-      componentId,
-      parentId,
-    },
-  });
-
-  let totals = { factors: 1, questions: 0, subitems: 0 };
-
-  const children = node.factores ?? node.sistemas ?? node.subcomponentes;
-  if (children && children.length > 0) {
-    const childSum = children.reduce((s, c) => s + c.optimo, 0) || 1;
-    for (let i = 0; i < children.length; i++) {
-      const child = children[i]!;
-      if (child.order == null) child.order = i + 1;
-      const r = await createFactorTree(child, componentId, factor.id, childSum);
-      totals.factors += r.factors;
-      totals.questions += r.questions;
-      totals.subitems += r.subitems;
-    }
-  }
-
-  if (node.preguntas) {
-    for (const p of node.preguntas) {
-      const q = await prisma.mainQuestion.findFirst({ where: { factorId: factor.id, orderIndex: p.order } })
-        ?? await prisma.mainQuestion.create({ data: { text: p.text, orderIndex: p.order, factorId: factor.id } });
-      totals.questions++;
-
-      for (let i = 0; i < p.subitems.length; i++) {
-        const text = p.subitems[i]!;
-        const existsSub = await prisma.subQuestion.findFirst({ where: { mainQuestionId: q.id, orderIndex: i + 1 } });
-        if (!existsSub) {
-          await prisma.subQuestion.create({ data: { text, orderIndex: i + 1, mainQuestionId: q.id } });
-        }
-        totals.subitems++;
-      }
-    }
-  }
-
-  return totals;
+  // Solo emails: las contraseñas NUNCA se imprimen (logs de CI/contenedor quedan retenidos).
+  console.log(`Admin:      ${admin.email}  (password: SEED_ADMIN_PASSWORD o default dev)`);
+  console.log('Usuarios demo (password: SEED_DEMO_PASSWORD o default dev):');
+  console.log('  Gerente:    maria.flores@deltaconsult.bo');
+  console.log('  Supervisor: carlos.mamani@deltaconsult.bo, patricia.alonzo@deltaconsult.bo');
+  console.log('  Auditores:  jose.gutierrez@deltaconsult.bo, ana.quispe@deltaconsult.bo, luis.torrico@deltaconsult.bo');
+  console.log('  Consultor:  roberto.copa@deltaconsult.bo');
 }
 
 async function seedMembershipAndRules() {
-  const leafFactors = await prisma.factor.findMany({ include: { children: true } });
-  const leaves = leafFactors.filter(f => f.children.length === 0);
-
-  const defs = [
-    { name: 'Deficiente',    type: 'triangular', parameters: [0.0, 0.0, 0.5] },
-    { name: 'Aceptable',     type: 'triangular', parameters: [0.3, 0.5, 0.7] },
-    { name: 'Satisfactorio', type: 'triangular', parameters: [0.5, 1.0, 1.0] },
-  ];
-
-  let mfCount = 0;
-  for (const f of leaves) {
-    for (const mf of defs) {
-      const exists = await prisma.membershipFunctionConfig.findFirst({ where: { factorId: f.id, name: mf.name } });
-      if (!exists) {
-        await prisma.membershipFunctionConfig.create({
-          data: { factorId: f.id, name: mf.name, type: mf.type, parameters: mf.parameters },
-        });
-        mfCount++;
-      }
-    }
-  }
-  console.log(`✅ ${mfCount} funciones de membresía (${leaves.length} factores hoja)`);
-
+  // Base de conocimiento G/CE-018 v2 — EL EXPERTO ES EL DOCUMENTO (ver docs/BASE_CONOCIMIENTO_GCE018.md).
+  // Upsert no destructivo compartido con scripts/sync-gce018.ts.
+  const kb = await syncKnowledgeBase(prisma);
+  console.log(`\n🧠 Base de conocimiento ${kb.kbVersion} (G/CE-018 v2)`);
+  console.log(`✅ ${kb.factorMFs} funciones de pertenencia Tabla Nº 4 · ${kb.outputMFs} de salida`);
+  if (kb.legacyDesactivadas > 0) console.log(`↺ ${kb.legacyDesactivadas} reglas de identidad legacy desactivadas`);
+  console.log(`✅ ${kb.reglas} reglas de inferencia · ${kb.recomendaciones} reglas de recomendación G/CE-018`);
   const components = await prisma.cosoComponent.findMany();
-  let ruleCount = 0;
-  for (const c of components) {
-    const rootFactors = await prisma.factor.findMany({
-      where: { componentId: c.id, parentId: null },
-      orderBy: { orderIndex: 'asc' },
-      take: 2,
-    });
-    if (rootFactors.length < 2) continue;
-    const exists = await prisma.fuzzyRule.findFirst({ where: { componentId: c.id } });
-    if (exists) continue;
 
-    for (const level of ['Deficiente', 'Aceptable', 'Satisfactorio']) {
-      await prisma.fuzzyRule.create({
-        data: {
-          componentId: c.id,
-          antecedents: [
-            { factorId: rootFactors[0]!.id, linguisticValue: level },
-            { factorId: rootFactors[1]!.id, linguisticValue: level },
-          ],
-          consequent: { linguisticValue: level },
-          weight: 1.0,
-          isActive: true,
-        },
-      });
-      ruleCount++;
-    }
+  // ── 3. Engine config por componente (defaults Mamdani) ───────────────────
+  let cfgCount = 0;
+  for (const c of components) {
+    const exists = await prisma.fuzzyEngineConfig.findFirst({ where: { componentId: c.id } });
+    if (exists) continue;
+    await prisma.fuzzyEngineConfig.create({
+      data: {
+        componentId: c.id,
+        tNorm: 'min',
+        tConorm: 'max',
+        defuzzMethod: 'centroid',
+        aggregationOperator: 'owa',
+      },
+    });
+    cfgCount++;
   }
-  console.log(`✅ ${ruleCount} reglas de inferencia difusa`);
+  console.log(`✅ ${cfgCount} configuraciones de motor (Mamdani estándar)`);
+
+  // ── 5. Validación de integridad ──────────────────────────────────────────
+  console.log('\n🔍 Validando integridad motor experto...');
+  let warnings = 0;
+  for (const c of components) {
+    const leafCount = await prisma.factor.count({
+      where: { componentId: c.id, children: { none: {} }, questions: { some: {} } },
+    });
+    const ruleCountForComp = await prisma.fuzzyRule.count({
+      where: { isActive: true, scope: 'COMPONENTE', OR: [{ componentId: c.id }, { componentId: null }] },
+    });
+    const outMfsCountForComp = await prisma.componentOutputMF.count({ where: { componentId: c.id } });
+    const cfgExists = await prisma.fuzzyEngineConfig.count({ where: { componentId: c.id } });
+
+    const status: string[] = [];
+    if (leafCount === 0) { status.push('❌ sin factores hoja con preguntas'); warnings++; }
+    if (ruleCountForComp === 0) { status.push('❌ sin reglas'); warnings++; }
+    if (outMfsCountForComp < 3) { status.push(`⚠️  ${outMfsCountForComp}/3 output MFs`); warnings++; }
+    if (cfgExists === 0) { status.push('⚠️  sin engine config'); warnings++; }
+
+    const marker = status.length === 0 ? '✓' : '✗';
+    console.log(`  ${marker} ${c.name}: ${leafCount} factores · ${ruleCountForComp} reglas · ${outMfsCountForComp} output MFs ${status.join(' | ')}`);
+  }
+  if (warnings === 0) {
+    console.log('✅ Motor experto: integridad verificada en todos los componentes\n');
+  } else {
+    console.warn(`⚠️  ${warnings} warning(s) — algunos componentes pueden no diagnosticar correctamente\n`);
+  }
 }
 
 // ─── Demo data: contexto Bolivia ──────────────────────────────────────────────
 async function seedDemoData(adminId: string) {
   console.log('\n📦 Sembrando datos demo base...');
 
-  const demoPass = await bcrypt.hash('Delta@2024!', 12);
+  const demoPass = await bcrypt.hash(resolveDemoPassword(), 12);
 
   const gerente = await prisma.user.upsert({
     where: { email: 'maria.flores@deltaconsult.bo' },
@@ -604,7 +602,7 @@ async function seedDemoData(adminId: string) {
 async function seedMassiveData(adminId: string) {
   console.log('\n🚀 Sembrando datos masivos...');
 
-  const demoPass = await bcrypt.hash('Delta@2024!', 12);
+  const demoPass = await bcrypt.hash(resolveDemoPassword(), 12);
 
   // ─── Users adicionales ───────────────────────────────────────────────────
   const auditor3 = await prisma.user.upsert({
@@ -1070,6 +1068,539 @@ async function seedMassiveData(adminId: string) {
   ]);
   console.log(`  Proyectos: ${projCount} | Clientes: ${clientCount} | Instancias: ${instCount}`);
   console.log(`  Riesgos: ${riskCount} | KRIs: ${kriCount} | Diagnósticos: ${diagCount2} | Notificaciones: ${notifTotal}`);
+}
+
+// ─── CGR EXTRAS (Fases A-E) ──────────────────────────────────────────────────
+async function seedCGRExtras(adminId: string) {
+  console.log('\n📜 Sembrando extras CGR (G/CE-018 v2 — Fases A-E)...');
+
+  // 1. Professional license para usuarios firmantes
+  await prisma.user.updateMany({
+    where: { role: 'ADMIN', professionalLicense: null },
+    data: { professionalLicense: 'CAUB-001234' },
+  });
+  await prisma.user.updateMany({
+    where: { role: 'GERENTE', professionalLicense: null },
+    data: { professionalLicense: 'CAUB-005678' },
+  });
+  await prisma.user.updateMany({
+    where: { role: 'SUPERVISOR', professionalLicense: null },
+    data: { professionalLicense: 'CAUB-009012' },
+  });
+  console.log('  ✅ professionalLicense en ADMIN/GERENTE/SUPERVISOR');
+
+  // 2. Project1: entityProfile + strengths + emphasis + reportStage
+  const projects = await prisma.auditProject.findMany({
+    where: { deletedAt: null },
+    select: { id: true, name: true, client: { select: { businessName: true, sector: true } } },
+    orderBy: { createdAt: 'asc' },
+    take: 2,
+  });
+  for (let i = 0; i < projects.length; i++) {
+    const p = projects[i]!;
+    await prisma.auditProject.update({
+      where: { id: p.id },
+      data: {
+        entityProfile: {
+          naturaleza_juridica: 'Sociedad de Responsabilidad Limitada',
+          sector_economico: p.client.sector ?? 'Servicios',
+          tamano_operacional: { empleados: 120 + i * 80, presupuesto: 5_000_000 + i * 8_000_000 },
+          cambios_recientes: [
+            'Renovación de directorio en gestión 2024',
+            'Migración del sistema contable a SAP Business One',
+          ],
+          evaluaciones_previas: [
+            { fecha: '2023-Q4', resultado: 'Eficaz con salvedades', fuente: 'Auditoría externa KPMG' },
+            { fecha: '2024-Q2', resultado: 'Eficaz', fuente: 'Auditoría interna UAI' },
+          ],
+        },
+        strengths: [
+          'Implementación robusta del Plan Operativo Anual (POA) con indicadores trimestrales',
+          'Cultura de control interno fortalecida tras capacitaciones del 2024',
+          'Segregación adecuada de funciones en el ciclo de tesorería',
+        ],
+        paragraphEmphasis:
+          'Se sugiere a la Dirección Superior implementar oportunamente las recomendaciones contenidas en el Informe Analítico adjunto, priorizando los controles del componente de Actividades de Control en el ciclo de adquisiciones.',
+        reportStage: i === 0 ? ReportStage.INFORME_BORRADOR : ReportStage.EVALUACION_COMPLETA,
+      },
+    });
+  }
+  console.log(`  ✅ ${projects.length} proyectos con entityProfile/strengths/reportStage`);
+
+  // 3. Distribución realista de Risk.nature (90% INHERENTE, 5% FRAUDE, 5% CONTROL)
+  const risks = await prisma.risk.findMany({ where: { deletedAt: null }, select: { id: true } });
+  for (let i = 0; i < risks.length; i++) {
+    const r = risks[i]!;
+    const nature: RiskNature = i % 20 === 0 ? RiskNature.FRAUDE
+      : i % 17 === 0 ? RiskNature.CONTROL
+      : RiskNature.INHERENTE;
+    await prisma.risk.update({ where: { id: r.id }, data: { nature } });
+  }
+  console.log(`  ✅ ${risks.length} riesgos con nature distribuida`);
+
+  // 4. SamplingProcedure para primeras 3 instancias de cada proyecto
+  const instancesForSampling = await prisma.questionnaireInstance.findMany({
+    where: { deletedAt: null, projectId: { in: projects.map((p) => p.id) } },
+    select: { id: true, projectId: true },
+    take: 6,
+  });
+  let samplingCount = 0;
+  for (let i = 0; i < instancesForSampling.length; i++) {
+    const inst = instancesForSampling[i]!;
+    const existing = await prisma.samplingProcedure.findFirst({ where: { instanceId: inst.id, deletedAt: null } });
+    if (existing) continue;
+    const isStat = i % 2 === 0;
+    await prisma.samplingProcedure.create({
+      data: {
+        instanceId: inst.id,
+        type: isStat ? SamplingType.ESTADISTICO : SamplingType.CRITERIO,
+        universo: 500 + i * 100,
+        muestra: 30 + i * 5,
+        confianza: isStat ? 95 : null,
+        errorTolerable: isStat ? 5 : null,
+        criterio: isStat ? null : 'Selección por riesgo y materialidad — operaciones >50K BOB',
+        metodologia: isStat
+          ? 'Muestreo aleatorio simple sobre el universo de operaciones del período, con tablas de números aleatorios.'
+          : 'Muestreo a criterio del auditor priorizando operaciones de mayor materialidad y aquellas con desvíos previos identificados.',
+        hallazgos: i % 3 === 0 ? 'Desvíos detectados en 3 de la muestra — refuerzo de control requerido.' : null,
+      },
+    });
+    samplingCount++;
+  }
+  console.log(`  ✅ ${samplingCount} procedimientos de muestreo`);
+
+  // 4.5. Backfill deficiencyType en respuestas legacy (NULL) — Tabla Nº 5
+  const legacyResponses = await prisma.questionResponse.findMany({
+    where: { deficiencyType: null, designAnswer: { not: 'NA' } },
+    select: { id: true, designAnswer: true, complianceScore: true, instance: { select: { template: { select: { escala: true } } } } },
+  });
+  let backfilled = 0;
+  for (const r of legacyResponses) {
+    const dstr = deriveDeficiencyTypeStr(r.designAnswer, r.complianceScore, r.instance.template.escala === 'BINARIA' ? 1 : 3);
+    if (!dstr) continue;
+    const dtype = DeficiencyType[dstr as DeficiencyTypeStr] ?? null;
+    if (!dtype) continue;
+    await prisma.questionResponse.update({ where: { id: r.id }, data: { deficiencyType: dtype } });
+    backfilled++;
+  }
+  console.log(`  ✅ ${backfilled} respuestas legacy con deficiencyType backfill`);
+
+  // 5. Auto-popular ControlDeficiency a partir de QuestionResponse con deficiencyType != NINGUNA
+  const allInstances = await prisma.questionnaireInstance.findMany({
+    where: { deletedAt: null },
+    select: { id: true },
+  });
+  let deficiencyCount = 0;
+  for (const inst of allInstances) {
+    // Skip si ya hay deficiencias activas
+    const already = await prisma.controlDeficiency.count({ where: { instanceId: inst.id, deletedAt: null } });
+    if (already > 0) continue;
+
+    // CPO por componente del último diagnóstico
+    const diag = await prisma.expertDiagnosis.findFirst({
+      where: { instanceId: inst.id },
+      orderBy: { createdAt: 'desc' },
+      select: { cgrEvaluation: true },
+    });
+    const cpoByComp = new Map<string, number>();
+    if (diag?.cgrEvaluation) {
+      const cgr = diag.cgrEvaluation as unknown as { components?: Array<{ componentId: string; cpo: number }> };
+      for (const c of cgr.components ?? []) cpoByComp.set(c.componentId, c.cpo);
+    }
+
+    const responses = await prisma.questionResponse.findMany({
+      where: {
+        instanceId: inst.id,
+        deficiencyType: { in: [DeficiencyType.CONTROL_INEXISTENTE, DeficiencyType.CONTROL_NO_DISENADO, DeficiencyType.CONTROL_MAL_APLICADO] },
+      },
+      select: {
+        id: true,
+        deficiencyType: true,
+        mainQuestion: { select: { id: true, text: true, factor: { select: { id: true, name: true, component: { select: { id: true, name: true } } } } } },
+      },
+      take: 20,
+    });
+
+    if (responses.length === 0) continue;
+
+    const rows = responses.map((r) => {
+      const componentId = r.mainQuestion.factor.component.id;
+      const cpo = cpoByComp.get(componentId) ?? 0.5;
+      const sig: SignificatividadDeficiencia = cpo >= 0.67
+        ? SignificatividadDeficiencia.NO_SIGNIFICATIVAS
+        : cpo >= 0.34
+          ? SignificatividadDeficiencia.SIGNIFICATIVAS
+          : SignificatividadDeficiencia.MUY_SIGNIFICATIVAS;
+      const dtype = r.deficiencyType as DeficiencyType;
+      const sample = dtype === DeficiencyType.CONTROL_INEXISTENTE
+        ? { causa: 'Ausencia de procedimiento documentado para el control evaluado.', efecto: 'Riesgo de procesos no controlados con impacto financiero o de cumplimiento.' }
+        : dtype === DeficiencyType.CONTROL_MAL_APLICADO
+          ? { causa: 'Aplicación inconsistente del control existente por falta de capacitación del personal.', efecto: 'Pérdida de efectividad del control con desvíos no detectados oportunamente.' }
+          : { causa: 'Diseño formal del control no implantado.', efecto: 'Aunque la operación es efectiva, no existe respaldo documental para auditoría.' };
+      return {
+        instanceId: inst.id,
+        responseId: r.id,
+        componentId,
+        factorId: r.mainQuestion.factor.id,
+        deficiencyType: dtype,
+        significatividad: sig,
+        titulo: `${dtype === DeficiencyType.CONTROL_INEXISTENTE ? 'Control inexistente' : dtype === DeficiencyType.CONTROL_MAL_APLICADO ? 'Control mal aplicado' : 'Control no diseñado'} — ${r.mainQuestion.text.slice(0, 80)}`,
+        condicion: r.mainQuestion.text.slice(0, 2000),
+        criterio: 'El control definido en el cuestionario debe estar diseñado, implantado y funcionar oportunamente conforme a la Ley N° 1178 (SAFCO) y a los reglamentos aplicables.',
+        causa: sample.causa,
+        efecto: sample.efecto,
+        recomendacion: 'Diseñar, formalizar e implementar el control identificado, con responsable y plazo definidos en un plan de mitigación.',
+        auditorId: adminId,
+      };
+    });
+
+    if (rows.length > 0) {
+      const res = await prisma.controlDeficiency.createMany({ data: rows });
+      deficiencyCount += res.count;
+    }
+  }
+  console.log(`  ✅ ${deficiencyCount} deficiencias documentadas`);
+
+  // Verificación integridad
+  const [defCount, sampCount, projWithProfile, risksByNature] = await Promise.all([
+    prisma.controlDeficiency.count({ where: { deletedAt: null } }),
+    prisma.samplingProcedure.count({ where: { deletedAt: null } }),
+    prisma.auditProject.count({ where: { deletedAt: null, entityProfile: { not: undefined } } }),
+    prisma.risk.groupBy({ by: ['nature'], where: { deletedAt: null }, _count: { _all: true } }),
+  ]);
+  console.log(`  📊 CGR: ${defCount} deficiencias · ${sampCount} muestreos · ${projWithProfile} proyectos con entityProfile`);
+  console.log(`  📊 Riesgos por naturaleza: ${risksByNature.map((r) => `${r.nature}=${r._count._all}`).join(', ')}`);
+}
+
+// ─── Proyectos adicionales por cliente (volumen: 2-3 por cliente) ────────────
+function isPublicClient(c: { businessName: string; sector: string | null }): boolean {
+  const s = `${c.businessName} ${c.sector ?? ''}`.toLowerCase();
+  return /gobierno|municipal|gobernaci|ypfb|universidad|caja|públic|estatal|alcald/.test(s);
+}
+
+async function seedAdditionalProjects(adminId: string) {
+  console.log('\n🏗️  Sembrando proyectos adicionales por cliente (volumen)...');
+
+  const gerente = await prisma.user.findUnique({ where: { email: 'maria.flores@deltaconsult.bo' } });
+  const supervisor = await prisma.user.findUnique({ where: { email: 'carlos.mamani@deltaconsult.bo' } });
+  const supervisor2 = await prisma.user.findUnique({ where: { email: 'patricia.alonzo@deltaconsult.bo' } });
+  const auditor1 = await prisma.user.findUnique({ where: { email: 'jose.gutierrez@deltaconsult.bo' } });
+  const auditor2 = await prisma.user.findUnique({ where: { email: 'ana.quispe@deltaconsult.bo' } });
+  const auditor3 = await prisma.user.findUnique({ where: { email: 'luis.torrico@deltaconsult.bo' } });
+  if (!gerente || !supervisor || !supervisor2 || !auditor1 || !auditor2 || !auditor3) throw new Error('Usuarios base no encontrados (proyectos adicionales)');
+
+  const supervisors = [supervisor, supervisor2];
+  const auditors = [auditor1, auditor2, auditor3];
+
+  const clients = await prisma.client.findMany({
+    where: { deletedAt: null },
+    select: { id: true, businessName: true, sector: true },
+    orderBy: { createdAt: 'asc' },
+  });
+  const templates = await prisma.questionnaireTemplate.findMany({ where: { formCode: { in: ['F-6209', 'F-6210', 'F-6211', 'F-6212', 'F-6213'] } } });
+  const tmplByCode = Object.fromEntries(templates.map((t) => [t.formCode, t]));
+
+  // Cuántos proyectos EXTRA por cliente (los 2 primeros: +2; resto: +1) → ~12 total con los base
+  const extraByIndex = [2, 2, 1, 1, 1];
+  const STATUSES = ['EN_PROGRESO', 'EN_REVISION', 'APROBADO', 'PLANIFICACION', 'CERRADO'] as const;
+  const QUALITIES: ResponseQuality[] = ['bueno', 'medio', 'deficiente', 'excelente'];
+  const FORMS_FOR_EXTRA = ['F-6209', 'F-6210', 'F-6211'];
+
+  let projCount = 0, instCount = 0;
+  const newInstanceIds: string[] = [];
+
+  for (let ci = 0; ci < clients.length; ci++) {
+    const client = clients[ci]!;
+    const pub = isPublicClient(client);
+    const extra = extraByIndex[ci] ?? 1;
+
+    for (let j = 0; j < extra; j++) {
+      const status = STATUSES[(ci + j) % STATUSES.length]!;
+      const year = 2025 + ((ci + j) % 2); // 2025 / 2026
+      const sup = supervisors[(ci + j) % supervisors.length]!;
+      const scope = pub
+        ? `Evaluación del proceso de control interno conforme a la Ley N° 1178 (SAFCO) y la Guía G/CE-018 v2 de la CGE para la gestión ${year}. Alcance sobre ejecución presupuestaria, contratación pública, gestión de activos y rendición de cuentas.`
+        : `Evaluación del sistema de control interno bajo el marco COSO (buena práctica internacional, sin cumplimiento SAFCO) para la gestión ${year}. Alcance sobre los procesos sustantivos, gestión de riesgos y actividades de control.`;
+
+      const project = await prisma.auditProject.create({
+        data: {
+          clientId: client.id,
+          name: `${pub ? 'Auditoría de Gestión' : 'Evaluación Control Interno'} ${year} — ${client.businessName.slice(0, 28)} (#${j + 2})`,
+          evaluationPeriodStart: new Date(`${year}-01-01`),
+          evaluationPeriodEnd: new Date(`${year}-12-31`),
+          scope,
+          status,
+          managerId: gerente.id,
+          supervisorId: sup.id,
+        },
+      });
+      projCount++;
+
+      // Asignar 1-2 auditores
+      const assigned = [auditors[(ci + j) % auditors.length]!, auditors[(ci + j + 1) % auditors.length]!];
+      for (const au of [...new Set(assigned.map((a) => a.id))]) {
+        await prisma.projectAuditor.create({ data: { projectId: project.id, auditorId: au } });
+      }
+
+      // PLANIFICACION → sin instancias; resto → 3 instancias con respuestas
+      if (status === 'PLANIFICACION') continue;
+
+      for (let f = 0; f < FORMS_FOR_EXTRA.length; f++) {
+        const code = FORMS_FOR_EXTRA[f]!;
+        const tmpl = tmplByCode[code];
+        if (!tmpl) continue;
+        const auditor = assigned[f % assigned.length]!;
+        const quality = QUALITIES[(ci + j + f) % QUALITIES.length]!;
+        const inst = await prisma.questionnaireInstance.create({
+          data: { projectId: project.id, templateId: tmpl.id, auditorId: auditor.id, status: 'EN_PROGRESO' },
+        });
+        instCount++;
+        await seedResponsesForInstance(inst.id, tmpl.id, quality, auditor.fullName);
+
+        // Estado final coherente: APROBADO/EN_REVISION/CERRADO → aprobar la instancia
+        if (status === 'APROBADO' || status === 'CERRADO') {
+          await prisma.questionnaireInstance.update({ where: { id: inst.id }, data: { status: 'APROBADO' } });
+          await prisma.workflowTransition.createMany({
+            data: [
+              { instanceId: inst.id, projectId: project.id, fromStatus: 'EN_PROGRESO', toStatus: 'PENDIENTE_REVISION', userId: auditor.id, comment: 'Cuestionario completado.' },
+              { instanceId: inst.id, projectId: project.id, fromStatus: 'PENDIENTE_REVISION', toStatus: 'PENDIENTE_APROBACION', userId: sup.id, comment: 'Revisión satisfactoria.' },
+              { instanceId: inst.id, projectId: project.id, fromStatus: 'PENDIENTE_APROBACION', toStatus: 'APROBADO', userId: sup.id, comment: 'Aprobado.' },
+            ],
+          });
+        } else if (status === 'EN_REVISION') {
+          await prisma.questionnaireInstance.update({ where: { id: inst.id }, data: { status: 'PENDIENTE_REVISION' } });
+          await prisma.workflowTransition.create({
+            data: { instanceId: inst.id, projectId: project.id, fromStatus: 'EN_PROGRESO', toStatus: 'PENDIENTE_REVISION', userId: auditor.id, comment: 'Enviado a revisión.' },
+          });
+        }
+        newInstanceIds.push(inst.id);
+      }
+
+      // 1-2 riesgos del proyecto
+      const comp = await prisma.cosoComponent.findFirst({ where: { templateId: tmplByCode['F-6209']!.id } });
+      if (comp) {
+        const p = 3 + ((ci + j) % 3); // 3-5
+        const imp = 3 + ((ci + j + 1) % 3);
+        const lvl = computeRiskLevel(p, imp);
+        await prisma.risk.create({
+          data: {
+            projectId: project.id, componentId: comp.id,
+            description: pub
+              ? 'Debilidad en el control de la ejecución presupuestaria y la documentación de respaldo de gastos.'
+              : 'Debilidad en la segregación de funciones y en la formalización de procedimientos de control.',
+            probability: p, impact: imp, riskLevel: lvl, category: pub ? 'Gestión Pública' : 'Control Interno',
+            responsibleUserId: sup.id, status: 'ABIERTO',
+          },
+        });
+      }
+    }
+  }
+
+  // Diagnóstico de las instancias con respuestas
+  let diag = 0;
+  for (const id of newInstanceIds) {
+    const ok = await runExpertDiagnosisForInstance(id, adminId);
+    if (ok) diag++;
+  }
+
+  console.log(`  ✅ ${projCount} proyectos adicionales · ${instCount} instancias · ${diag} diagnósticos`);
+}
+
+// ─── CAPA ERM (COSO ERM 2004 — gestión, aditiva) ─────────────────────────────
+async function seedErmLayer() {
+  console.log('\n🎯 Sembrando capa ERM (COSO ERM 2004)...');
+
+  const projects = await prisma.auditProject.findMany({
+    where: { deletedAt: null },
+    select: { id: true, name: true, clientId: true, supervisorId: true },
+  });
+
+  const CATS = [
+    ObjectiveCategory.ESTRATEGICO,
+    ObjectiveCategory.OPERATIVO,
+    ObjectiveCategory.REPORTE,
+    ObjectiveCategory.CUMPLIMIENTO,
+  ] as const;
+
+  const OBJ_TITLE: Record<ObjectiveCategory, string> = {
+    ESTRATEGICO: 'Fortalecer la sostenibilidad institucional y el cumplimiento de la misión',
+    OPERATIVO: 'Asegurar la eficiencia y continuidad de los procesos operativos clave',
+    REPORTE: 'Garantizar la confiabilidad e integridad de la información financiera y de gestión',
+    CUMPLIMIENTO: 'Cumplir el marco legal y regulatorio aplicable a la entidad',
+  };
+  const OBJ_DESC: Record<ObjectiveCategory, string> = {
+    ESTRATEGICO: 'Objetivo estratégico orientado a la creación y preservación de valor de la entidad en el horizonte de la auditoría.',
+    OPERATIVO: 'Objetivo operativo sobre el uso eficaz y eficiente de los recursos en los procesos sustantivos.',
+    REPORTE: 'Objetivo de reporte sobre la calidad, oportunidad y transparencia de la información interna y externa.',
+    CUMPLIMIENTO: 'Objetivo de cumplimiento de leyes, reglamentos y normativa sectorial aplicable.',
+  };
+  // Tolerancia (score residual P×I máximo aceptable, 1-25) por categoría
+  const TOLERANCE: Record<ObjectiveCategory, number> = { ESTRATEGICO: 12, OPERATIVO: 9, REPORTE: 9, CUMPLIMIENTO: 6 };
+
+  // 1. Objetivos por proyecto (4 categorías)
+  const objByProjCat = new Map<string, Map<ObjectiveCategory, string>>();
+  let objCount = 0;
+  for (const p of projects) {
+    const m = new Map<ObjectiveCategory, string>();
+    for (let i = 0; i < CATS.length; i++) {
+      const cat = CATS[i]!;
+      const obj = await prisma.objective.create({
+        data: {
+          projectId: p.id,
+          code: `OBJ-${String(i + 1).padStart(2, '0')}`,
+          title: OBJ_TITLE[cat],
+          description: OBJ_DESC[cat],
+          category: cat,
+          toleranceThreshold: TOLERANCE[cat],
+          ownerUserId: p.supervisorId,
+          status: 'ACTIVO',
+        },
+      });
+      m.set(cat, obj.id);
+      objCount++;
+    }
+    objByProjCat.set(p.id, m);
+  }
+  console.log(`  ✅ ${objCount} objetivos (${projects.length} proyectos × 4 categorías)`);
+
+  // 2. Eventos de riesgo (AMENAZA / OPORTUNIDAD) ligados a objetivos
+  const EV_DEFS: { type: EventType; cat: ObjectiveCategory; title: string; source: string }[] = [
+    { type: EventType.AMENAZA, cat: ObjectiveCategory.OPERATIVO, title: 'Interrupción de procesos operativos por falla tecnológica o de proveedores críticos', source: 'Interno / Tecnológico' },
+    { type: EventType.AMENAZA, cat: ObjectiveCategory.CUMPLIMIENTO, title: 'Cambios regulatorios que incrementan la exigencia de cumplimiento normativo', source: 'Externo / Regulatorio' },
+    { type: EventType.OPORTUNIDAD, cat: ObjectiveCategory.ESTRATEGICO, title: 'Digitalización de procesos que mejora la eficiencia y el control interno', source: 'Mercado / Tecnología' },
+  ];
+  let evCount = 0;
+  for (const p of projects) {
+    const m = objByProjCat.get(p.id)!;
+    for (const e of EV_DEFS) {
+      await prisma.riskEvent.create({
+        data: {
+          projectId: p.id,
+          objectiveId: m.get(e.cat) ?? null,
+          title: e.title,
+          description: `Evento identificado en la fase de identificación de eventos (COSO ERM) que puede afectar el objetivo de categoría ${e.cat.toLowerCase()}.`,
+          type: e.type,
+          source: e.source,
+          status: 'ABIERTO',
+        },
+      });
+      evCount++;
+    }
+  }
+  console.log(`  ✅ ${evCount} eventos de riesgo (AMENAZA/OPORTUNIDAD)`);
+
+  // 3. Apetito por cliente (3 de 4 categorías; REPORTE sin apetito → withinAppetite null)
+  const clients = await prisma.client.findMany({ where: { deletedAt: null }, select: { id: true } });
+  const APPETITE: { cat: ObjectiveCategory; level: AppetiteLevel; max: number; stmt: string }[] = [
+    { cat: ObjectiveCategory.ESTRATEGICO, level: AppetiteLevel.MODERADO, max: 12, stmt: 'La entidad acepta un apetito moderado en objetivos estratégicos, priorizando la sostenibilidad de largo plazo.' },
+    { cat: ObjectiveCategory.OPERATIVO, level: AppetiteLevel.MODERADO, max: 10, stmt: 'Apetito moderado en la operación; la exposición residual no debe comprometer la continuidad del servicio.' },
+    { cat: ObjectiveCategory.CUMPLIMIENTO, level: AppetiteLevel.BAJO, max: 6, stmt: 'Apetito bajo: tolerancia mínima frente a incumplimientos legales y regulatorios.' },
+  ];
+  let appCount = 0;
+  for (const c of clients) {
+    for (const a of APPETITE) {
+      await prisma.riskAppetite.create({
+        data: { clientId: c.id, category: a.cat, level: a.level, maxExposureScore: a.max, statement: a.stmt },
+      });
+      appCount++;
+    }
+  }
+  console.log(`  ✅ ${appCount} apetitos de riesgo (${clients.length} clientes × 3 categorías; REPORTE deliberadamente sin apetito)`);
+
+  // 4. Enriquecer riesgos existentes: inherente=P×I, residual (mitad reducidos), residualLevel
+  //    vía computeRiskLevel, responseStrategy, y vínculo a objetivo por categoría.
+  const risks = await prisma.risk.findMany({
+    where: { deletedAt: null, origin: RiskOrigin.MANUAL },
+    select: { id: true, projectId: true, probability: true, impact: true },
+    orderBy: { createdAt: 'asc' },
+  });
+  let enriched = 0;
+  for (let i = 0; i < risks.length; i++) {
+    const r = risks[i]!;
+    const cat = CATS[i % CATS.length]!;
+    const objectiveId = objByProjCat.get(r.projectId)?.get(cat) ?? null;
+    // Mitad reducidos (residual < inherente, respuesta REDUCIR); el resto mantiene alta
+    // exposición para que algunas categorías queden SOBRE apetito y sobre tolerancia.
+    const reduce = i % 2 === 0;
+    const residualProbability = reduce ? Math.max(1, r.probability - 2) : r.probability;
+    const residualImpact = reduce ? Math.max(1, r.impact - 1) : r.impact;
+    const residualLevel = computeRiskLevel(residualProbability, residualImpact);
+    const responseStrategy: RiskResponseStrategy = reduce
+      ? RiskResponseStrategy.REDUCIR
+      : r.probability * r.impact >= 16
+        ? RiskResponseStrategy.EVITAR
+        : r.probability * r.impact >= 9
+          ? RiskResponseStrategy.COMPARTIR
+          : RiskResponseStrategy.ACEPTAR;
+    await prisma.risk.update({
+      where: { id: r.id },
+      data: {
+        inherentProbability: r.probability,
+        inherentImpact: r.impact,
+        residualProbability,
+        residualImpact,
+        residualLevel,
+        responseStrategy,
+        objectiveId,
+      },
+    });
+    enriched++;
+  }
+  console.log(`  ✅ ${enriched} riesgos enriquecidos (inherente/residual/respuesta/objetivo)`);
+
+  // 5. Riesgos DERIVADOS de deficiencias significativas (origin=DERIVADO_DEFICIENCIA)
+  const sigDefs = await prisma.controlDeficiency.findMany({
+    where: { deletedAt: null, significatividad: { in: [SignificatividadDeficiencia.MUY_SIGNIFICATIVAS, SignificatividadDeficiencia.SIGNIFICATIVAS] } },
+    select: { id: true, componentId: true, titulo: true, significatividad: true, instance: { select: { projectId: true } } },
+    take: 8,
+  });
+  let derived = 0;
+  for (const d of sigDefs) {
+    const exists = await prisma.risk.findFirst({ where: { sourceDeficiencyId: d.id, deletedAt: null } });
+    if (exists) continue;
+    const pxi = d.significatividad === SignificatividadDeficiencia.MUY_SIGNIFICATIVAS ? { p: 4, i: 5 } : { p: 3, i: 4 };
+    const riskLevel = computeRiskLevel(pxi.p, pxi.i);
+    const objectiveId = objByProjCat.get(d.instance.projectId)?.get(ObjectiveCategory.CUMPLIMIENTO) ?? null;
+    await prisma.risk.create({
+      data: {
+        projectId: d.instance.projectId,
+        componentId: d.componentId,
+        description: `Riesgo derivado de deficiencia significativa: ${d.titulo.slice(0, 160)}`,
+        probability: pxi.p,
+        impact: pxi.i,
+        riskLevel,
+        nature: RiskNature.CONTROL,
+        category: 'Derivado de deficiencia',
+        responsibleUserId: null,
+        status: 'ABIERTO',
+        origin: RiskOrigin.DERIVADO_DEFICIENCIA,
+        sourceDeficiencyId: d.id,
+        inherentProbability: pxi.p,
+        inherentImpact: pxi.i,
+        residualProbability: pxi.p,
+        residualImpact: pxi.i,
+        residualLevel: riskLevel,
+        responseStrategy: RiskResponseStrategy.REDUCIR,
+        objectiveId,
+      },
+    });
+    derived++;
+  }
+  console.log(`  ✅ ${derived} riesgos derivados de deficiencias (origin=DERIVADO_DEFICIENCIA)`);
+
+  // Verificación de coherencia del portafolio (dentro/sobre apetito)
+  const { appetiteService } = await import('../src/modules/appetite/appetite.service.js');
+  let withinCount = 0, overCount = 0, nullCount = 0;
+  for (const p of projects) {
+    const byCat = await appetiteService.computeProjectPortfolio(p.id);
+    for (const c of byCat) {
+      if (c.withinAppetite === true) withinCount++;
+      else if (c.withinAppetite === false) overCount++;
+      else nullCount++;
+    }
+  }
+  console.log(`  📊 Portafolio ERM: ${withinCount} categorías DENTRO de apetito · ${overCount} SOBRE apetito · ${nullCount} sin apetito (REPORTE)`);
+  console.log('✅ Capa ERM sembrada');
 }
 
 main()

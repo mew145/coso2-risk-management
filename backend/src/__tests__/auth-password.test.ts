@@ -5,14 +5,24 @@ import { createHash } from 'node:crypto';
 vi.mock('../config/prisma.js', () => {
   const prismaMock: Record<string, unknown> = {
     user: { findUnique: vi.fn(), update: vi.fn() },
-    session: { create: vi.fn(), findUnique: vi.fn(), delete: vi.fn(), deleteMany: vi.fn(), findMany: vi.fn() },
+    session: { create: vi.fn(), findUnique: vi.fn(), delete: vi.fn(), deleteMany: vi.fn(), findMany: vi.fn(), updateMany: vi.fn() },
     passwordResetToken: { create: vi.fn(), findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     totpBackupCode: { createMany: vi.fn(), deleteMany: vi.fn(), findMany: vi.fn(), update: vi.fn(), count: vi.fn() },
-    auditLog: { create: vi.fn() },
+    auditLog: { create: vi.fn(), findFirst: vi.fn().mockResolvedValue(null) },
+    $executeRaw: vi.fn(),
     $transaction: vi.fn((cb: (tx: unknown) => Promise<unknown>) => cb(prismaMock)),
   };
   return { prisma: prismaMock };
 });
+
+// Mock Redis (registro de refresh tokens rotados para detección de reuso)
+const redisStore = new Map<string, string>();
+vi.mock('../config/redis.js', () => ({
+  getRedisClient: () => ({
+    set: vi.fn(async (k: string, v: string) => { redisStore.set(k, v); return 'OK'; }),
+    get: vi.fn(async (k: string) => redisStore.get(k) ?? null),
+  }),
+}));
 
 // Mock email
 vi.mock('../shared/utils/email.js', () => ({
@@ -292,5 +302,70 @@ describe('AuthService — Password Reset & Change', () => {
         }
       });
     }
+  });
+});
+
+describe('AuthService — Refresh tokens hasheados + rotación + reuso', () => {
+  let authService: AuthService;
+  const sha = (t: string) => createHash('sha256').update(t).digest('hex');
+  const activeUser = { id: 'user-1', role: 'AUDITOR', isActive: true, deletedAt: null, fullName: 'U', email: 'u@x.bo' };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    redisStore.clear();
+    authService = new AuthService();
+  });
+
+  it('createSession persiste SOLO el sha256 del refresh token (nunca el valor plano)', async () => {
+    vi.mocked(prisma.session.create).mockResolvedValue({ id: 'sess-1' } as any);
+    const pair = await authService.createSessionForOAuth('user-1', 'AUDITOR', {});
+    const stored = (vi.mocked(prisma.session.create).mock.calls[0]![0] as { data: { refreshToken: string } }).data.refreshToken;
+    expect(stored).toBe(sha(pair.refreshToken));
+    expect(stored).not.toBe(pair.refreshToken);
+  });
+
+  it('refresh busca por hash y rota de forma condicional (updateMany con hash viejo)', async () => {
+    vi.mocked(prisma.session.findUnique).mockResolvedValue({
+      id: 'sess-1', userId: 'user-1', expiresAt: new Date(Date.now() + 60_000), user: activeUser,
+    } as any);
+    vi.mocked(prisma.session.updateMany).mockResolvedValue({ count: 1 } as any);
+
+    const out = await authService.refreshToken('plain-old');
+
+    expect(prisma.session.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { refreshToken: sha('plain-old') } }));
+    const upd = vi.mocked(prisma.session.updateMany).mock.calls[0]![0] as { where: { refreshToken: string }; data: { refreshToken: string } };
+    expect(upd.where.refreshToken).toBe(sha('plain-old'));
+    expect(upd.data.refreshToken).toBe(sha(out.refreshToken));
+    expect(redisStore.has('auth:rt:rotated:' + sha('plain-old'))).toBe(true);
+  });
+
+  it('rotación concurrente (count 0) → 401', async () => {
+    vi.mocked(prisma.session.findUnique).mockResolvedValue({
+      id: 'sess-1', userId: 'user-1', expiresAt: new Date(Date.now() + 60_000), user: activeUser,
+    } as any);
+    vi.mocked(prisma.session.updateMany).mockResolvedValue({ count: 0 } as any);
+    await expect(authService.refreshToken('plain-old')).rejects.toMatchObject({ statusCode: 401 });
+  });
+
+  it('token desconocido sin rastro de rotación → 401 sin revocar nada', async () => {
+    vi.mocked(prisma.session.findUnique).mockResolvedValue(null);
+    await expect(authService.refreshToken('desconocido')).rejects.toMatchObject({ statusCode: 401 });
+    expect(prisma.session.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('REUSO de un token ya rotado (fuera de la ventana de gracia) → revoca TODAS las sesiones del usuario', async () => {
+    redisStore.set('auth:rt:rotated:' + sha('robado'), JSON.stringify({ userId: 'user-1', sessionId: 'sess-1', rotatedAt: Date.now() - 5 * 60_000 }));
+    vi.mocked(prisma.session.findUnique).mockResolvedValue(null);
+    vi.mocked(prisma.session.deleteMany).mockResolvedValue({ count: 3 } as any);
+
+    await expect(authService.refreshToken('robado')).rejects.toMatchObject({ statusCode: 401 });
+    expect(prisma.session.deleteMany).toHaveBeenCalledWith({ where: { userId: 'user-1' } });
+  });
+
+  it('reuso dentro de la ventana de gracia (carrera multi-pestaña) → solo rechaza', async () => {
+    redisStore.set('auth:rt:rotated:' + sha('carrera'), JSON.stringify({ userId: 'user-1', sessionId: 'sess-1', rotatedAt: Date.now() - 1000 }));
+    vi.mocked(prisma.session.findUnique).mockResolvedValue(null);
+    await expect(authService.refreshToken('carrera')).rejects.toMatchObject({ statusCode: 401 });
+    expect(prisma.session.deleteMany).not.toHaveBeenCalled();
   });
 });

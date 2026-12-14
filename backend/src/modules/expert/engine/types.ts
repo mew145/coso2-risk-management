@@ -1,7 +1,15 @@
-// Shared types + discriminated unions for the Mamdani fuzzy engine v2
+// Tipos compartidos del motor de inferencia difusa (Mamdani) — motor v3 G/CE-018
 
 export type Linguistic = 'Deficiente' | 'Aceptable' | 'Satisfactorio';
 export type Memberships = Record<Linguistic, number>;
+
+// Equivalencia de las claves internas con los niveles oficiales de la Tabla Nº 4 (G/CE-018 v2, p. 52).
+// Las claves internas se conservan por compatibilidad con reglas/MFs ya persistidas.
+export const ETIQUETA_CGR: Record<Linguistic, 'Ineficaz' | 'Eficaz con salvedades' | 'Eficaz'> = {
+  Deficiente: 'Ineficaz',
+  Aceptable: 'Eficaz con salvedades',
+  Satisfactorio: 'Eficaz',
+};
 
 export type MFType = 'triangular' | 'trapezoidal' | 'gaussian' | 'bell' | 'singleton';
 
@@ -13,7 +21,6 @@ export interface MFDef {
 export type TNorm = 'min' | 'product' | 'lukasiewicz';
 export type TConorm = 'max' | 'bounded_sum' | 'algebraic_sum';
 export type DefuzzMethod = 'centroid' | 'mom' | 'som' | 'lom' | 'bisector' | 'weighted_avg';
-export type AggregationOp = 'owa' | 'weighted_mean' | 'min' | 'max';
 export type HedgeType = 'very' | 'somewhat' | 'extremely' | 'more_or_less' | 'not';
 
 // Rule tree grammar (discriminated union)
@@ -49,7 +56,9 @@ export interface LegacyAntecedent {
 
 export interface FuzzyRuleInput {
   id: string;
-  componentId: string;
+  componentId: string | null;
+  code?: string | null;
+  source?: string | null;
   antecedent: RuleNode;
   consequent: { linguisticValue: Linguistic };
   weight: number;
@@ -63,24 +72,16 @@ export interface ClippedRule {
 // Output MF set for a component (3 linguistic values)
 export type OutputMFSet = Record<Linguistic, MFDef>;
 
-export const DEFAULT_OUTPUT_MFS: OutputMFSet = {
-  Deficiente: { type: 'triangular', params: [0, 0, 0.5] },
-  Aceptable: { type: 'triangular', params: [0.3, 0.5, 0.7] },
-  Satisfactorio: { type: 'triangular', params: [0.5, 1, 1] },
-};
-
 export interface EngineConfig {
   tNorm: TNorm;
   tConorm: TConorm;
   defuzzMethod: DefuzzMethod;
-  aggregationOp: AggregationOp;
 }
 
 export const DEFAULT_ENGINE_CONFIG: EngineConfig = {
   tNorm: 'min',
   tConorm: 'max',
   defuzzMethod: 'centroid',
-  aggregationOp: 'owa',
 };
 
 // Firing trace types
@@ -93,6 +94,8 @@ export interface AntecedentBreakdown {
 
 export interface RuleFiringTrace {
   ruleId: string;
+  code?: string | null;
+  source?: string | null;
   antecedentMu: number;
   antecedentBreakdown: AntecedentBreakdown[];
   consequent: Linguistic;

@@ -9,6 +9,8 @@ interface Response {
   designAnswer: string | null;
   complianceScore: number | null;
   workPaperRef: string | null;
+  workPaperRefDesign?: string | null;
+  naJustification?: string | null;
   doneBy: string | null;
   subChecks: Record<string, boolean>;
 }
@@ -55,6 +57,8 @@ export interface ResponsesXlsxInput {
 const STATUS_LABEL: Record<string, string> = {
   EN_PROGRESO: 'En progreso',
   PENDIENTE_REVISION: 'Pendiente de revisión',
+  OBSERVADO: 'Observado',
+  PENDIENTE_APROBACION: 'Pendiente de aprobación',
   APROBADO: 'Aprobado',
   RECHAZADO: 'Rechazado',
   BORRADOR: 'Borrador',
@@ -126,8 +130,10 @@ function buildResponsesSheet(wb: ExcelJS.Workbook, input: ResponsesXlsxInput): v
     { header: 'PREGUNTA', key: 'question', width: 68 },
     { header: 'RESPUESTA', key: 'design', width: 14 },
     { header: 'CUMPLIMIENTO', key: 'compliance', width: 14 },
-    { header: 'WORK PAPER', key: 'workpaper', width: 20 },
-    { header: 'EJECUTADO POR', key: 'doneBy', width: 22 },
+    { header: 'REF. PT DISEÑO', key: 'workpaperDesign', width: 20 },
+    { header: 'REF. PT EFICACIA', key: 'workpaper', width: 20 },
+    { header: 'HECHO POR', key: 'doneBy', width: 22 },
+    { header: 'JUSTIFICACIÓN N/A', key: 'naJustification', width: 48 },
   ];
   styleHeaderRow(ws.getRow(1));
 
@@ -142,8 +148,10 @@ function buildResponsesSheet(wb: ExcelJS.Workbook, input: ResponsesXlsxInput): v
           question: q.text,
           design: q.response?.designAnswer ?? '',
           compliance: q.response?.complianceScore ?? '',
+          workpaperDesign: q.response?.workPaperRefDesign ?? '',
           workpaper: q.response?.workPaperRef ?? '',
           doneBy: q.response?.doneBy ?? '',
+          naJustification: q.response?.naJustification ?? '',
         });
       }
     }

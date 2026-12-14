@@ -6,6 +6,7 @@ interface FactorRow {
   name: string;
   code: string | null;
   optimalScore: number;
+  influence: number;
   orderIndex: number;
   componentId: string;
   parentId: string | null;
@@ -16,6 +17,7 @@ interface FactorNode {
   name: string;
   code: string | null;
   optimalScore: number;
+  influence: number;
   orderIndex: number;
   children: FactorNode[];
   questions: Array<{
@@ -102,6 +104,7 @@ export class QuestionnaireService {
         name: true,
         code: true,
         optimalScore: true,
+        influence: true,
         orderIndex: true,
         componentId: true,
         parentId: true,
@@ -144,6 +147,7 @@ export class QuestionnaireService {
         name: f.name,
         code: f.code,
         optimalScore: f.optimalScore,
+        influence: f.influence,
         orderIndex: f.orderIndex,
         children: [],
         questions: questionsByFactor.get(f.id) ?? [],

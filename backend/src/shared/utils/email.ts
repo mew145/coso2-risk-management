@@ -25,6 +25,27 @@ export interface SendEmailResult {
   error?: string;
 }
 
+/**
+ * Enmascara direcciones para logs (PII): `juan.perez@deltaconsult.bo` → `j***@deltaconsult.bo`.
+ * Acepta listas separadas por coma.
+ */
+export function maskEmail(address: string): string {
+  return address
+    .split(',')
+    .map((raw) => {
+      const addr = raw.trim();
+      const at = addr.lastIndexOf('@');
+      if (at <= 0) return '***';
+      return `${addr[0]}***${addr.slice(at)}`;
+    })
+    .join(', ');
+}
+
+/** Enmascara cualquier email embebido en un texto (p.ej. mensajes de error SMTP "5.1.1 <x@y> rejected"). */
+function maskEmailsInText(text: string): string {
+  return text.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, (m) => maskEmail(m));
+}
+
 const MAX_RETRIES = 3;
 const BASE_DELAY_MS = 500;
 
@@ -39,7 +60,7 @@ function isDevWithoutSmtp(): boolean {
 
 export async function sendEmail(options: SendEmailOptions): Promise<SendEmailResult> {
   if (isDevWithoutSmtp()) {
-    logger.info('email: dev skip (no SMTP configured)', { to: options.to, subject: options.subject });
+    logger.info('email: dev skip (no SMTP configured)', { to: maskEmail(options.to), subject: options.subject });
     return { success: true, messageId: 'dev-skip', retries: 0 };
   }
 
@@ -52,12 +73,12 @@ export async function sendEmail(options: SendEmailOptions): Promise<SendEmailRes
         subject: options.subject,
         html: options.html,
       });
-      logger.info('email: sent', { to: options.to, subject: options.subject, messageId: info.messageId, attempt: attempt + 1 });
+      logger.info('email: sent', { to: maskEmail(options.to), subject: options.subject, messageId: info.messageId, attempt: attempt + 1 });
       return { success: true, messageId: info.messageId, retries: attempt };
     } catch (err) {
       lastError = err;
-      const msg = err instanceof Error ? err.message : String(err);
-      logger.warn('email: retry', { to: options.to, attempt: attempt + 1, error: msg });
+      const msg = maskEmailsInText(err instanceof Error ? err.message : String(err));
+      logger.warn('email: retry', { to: maskEmail(options.to), attempt: attempt + 1, error: msg });
       if (attempt < MAX_RETRIES - 1) {
         await sleep(BASE_DELAY_MS * Math.pow(2, attempt));
       }
@@ -65,7 +86,7 @@ export async function sendEmail(options: SendEmailOptions): Promise<SendEmailRes
   }
 
   const errorMsg = lastError instanceof Error ? lastError.message : String(lastError);
-  logger.error('email: failed all retries', { to: options.to, subject: options.subject, error: errorMsg, retries: MAX_RETRIES });
+  logger.error('email: failed all retries', { to: maskEmail(options.to), subject: options.subject, error: maskEmailsInText(errorMsg), retries: MAX_RETRIES });
   return { success: false, retries: MAX_RETRIES, error: errorMsg };
 }
 

@@ -95,8 +95,14 @@ export function drawHeaderStrip(doc: PDFDoc, title: string): void {
   drawRealLogo(doc, PAGE.margin, 24, 16, 'navy');
   doc.fillColor(COLORS.navy).font('Helvetica-Bold').fontSize(9);
   safeText(doc, 'DELTA CONSULT', PAGE.margin + 22, 28, 200, 14, { characterSpacing: 1.5 });
+  // Chip de clasificación + título corto a la derecha
+  const chipW = 86;
+  const chipX = PAGE.width - PAGE.margin - chipW;
+  doc.roundedRect(chipX, 25, chipW, 14, 7).fill(COLORS.defBg);
+  doc.fillColor(COLORS.defFg).font('Helvetica-Bold').fontSize(6.5);
+  safeText(doc, 'CONFIDENCIAL', chipX, 29.5, chipW, 9, { align: 'center', characterSpacing: 1.2 });
   doc.fillColor(COLORS.muted).font('Helvetica').fontSize(8);
-  safeText(doc, title.toUpperCase(), PAGE.width - PAGE.margin - 320, 30, 320, 14, { align: 'right', characterSpacing: 1.2 });
+  safeText(doc, title.toUpperCase(), chipX - 250 - 10, 30, 250, 14, { align: 'right', characterSpacing: 1.2 });
   doc.moveTo(PAGE.margin, 50).lineTo(PAGE.width - PAGE.margin, 50).lineWidth(0.5).strokeColor(COLORS.borderStrong).stroke();
   doc.moveTo(PAGE.margin, 50).lineTo(PAGE.margin + 36, 50).lineWidth(2).strokeColor(COLORS.gold).stroke();
 }
@@ -184,7 +190,47 @@ export function drawWrappedText(doc: PDFDoc, text: string, x: number, y: number,
   return y + n * lineHeight;
 }
 
+/** Líneas envueltas (respeta saltos de párrafo) — útil para estimar altos de filas. */
+export function wrapLines(doc: PDFDoc, text: string, w: number): string[] {
+  const out: string[] = [];
+  for (const para of String(text ?? '').split(/\r?\n/)) {
+    const lines = wrapText(doc, para, w);
+    out.push(...(lines.length ? lines : ['']));
+  }
+  return out;
+}
+
+/**
+ * Texto multi-párrafo SIN truncar: pagina línea a línea (ensureSpace) para que
+ * los textos largos (atributos de deficiencias, alcance…) nunca se corten.
+ */
+export function drawFlowText(doc: PDFDoc, text: string, x: number, w: number, lineHeight: number, pageTitle: string): number {
+  const font = (doc as unknown as { _font?: { name?: string } })._font?.name;
+  const size = (doc as unknown as { _fontSize?: number })._fontSize;
+  const color = (doc as unknown as { _fillColor?: unknown[] })._fillColor;
+  for (const line of wrapLines(doc, text, w)) {
+    if (doc.y + lineHeight > PAGE.height - PAGE.marginBottom) {
+      ensureSpace(doc, lineHeight, pageTitle);
+      // ensureSpace/drawHeaderStrip cambian la fuente: restaurar
+      if (font) doc.font(font);
+      if (size) doc.fontSize(size);
+      if (color && color[0] !== undefined) doc.fillColor(color[0] as string);
+    }
+    const y = doc.y;
+    safeText(doc, line, x, y, w, lineHeight);
+    doc.y = y + lineHeight;
+  }
+  return doc.y;
+}
+
 export function linguisticColors(value: string): { bg: string; fg: string; label: string; accent: string } {
+  // Motor v3: niveles oficiales Tabla Nº 4 (G/CE-018), p.ej. "Eficaz con salvedades (CPO 0.52)"
+  const nivel = value.replace(/\s*\(.*\)\s*$/, '');
+  switch (nivel) {
+    case 'Ineficaz': return { bg: COLORS.defBg, fg: COLORS.defFg, label: 'Ineficaz', accent: COLORS.defAccent };
+    case 'Eficaz con salvedades': return { bg: COLORS.accBg, fg: COLORS.accFg, label: 'Eficaz con salvedades', accent: COLORS.accAccent };
+    case 'Eficaz': return { bg: COLORS.satBg, fg: COLORS.satFg, label: 'Eficaz', accent: COLORS.satAccent };
+  }
   switch (value) {
     case 'Deficiente': return { bg: COLORS.defBg, fg: COLORS.defFg, label: 'Deficiente', accent: COLORS.defAccent };
     case 'Aceptable': return { bg: COLORS.accBg, fg: COLORS.accFg, label: 'Aceptable', accent: COLORS.accAccent };
@@ -485,4 +531,58 @@ export function formatDateShort(d: Date): string {
 
 export function formatLongDate(d: Date): string {
   return d.toLocaleDateString('es-BO', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+}
+
+/**
+ * Leyenda "Cómo leer este informe" — escala de eficacia por CPO según
+ * Tabla Nº 4 de la G/CE-018 v2. Tira horizontal con chips de color.
+ */
+export function drawCpoLegend(doc: PDFDoc): void {
+  ensureSpace(doc, 64, '');
+  const y = doc.y;
+  const w = PAGE.contentWidth;
+  doc.roundedRect(PAGE.margin, y, w, 52, 5).fill(COLORS.bgPanel);
+  doc.roundedRect(PAGE.margin, y, w, 52, 5).lineWidth(0.5).strokeColor(COLORS.border).stroke();
+  doc.fillColor(COLORS.muted).font('Helvetica-Bold').fontSize(7.5);
+  safeText(doc, 'CÓMO LEER ESTE INFORME — ESCALA DE EFICACIA (TABLA Nº 4 · G/CE-018 V2)', PAGE.margin + 14, y + 9, w - 28, 12, { characterSpacing: 1.2 });
+  const items = [
+    { chip: COLORS.satAccent, label: 'EFICAZ', range: 'CPO de 0.67 a 1.00' },
+    { chip: COLORS.accAccent, label: 'EFICAZ CON SALVEDADES', range: 'CPO de 0.34 a 0.66' },
+    { chip: COLORS.defAccent, label: 'INEFICAZ', range: 'CPO < 0.34' },
+  ];
+  const colW = (w - 28) / 3;
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i]!;
+    const x = PAGE.margin + 14 + i * colW;
+    doc.roundedRect(x, y + 27, 10, 10, 2).fill(it.chip);
+    doc.fillColor(COLORS.navy).font('Helvetica-Bold').fontSize(7.5);
+    safeText(doc, it.label, x + 16, y + 25, colW - 20, 10, { characterSpacing: 0.5 });
+    doc.fillColor(COLORS.muted).font('Helvetica').fontSize(7.5);
+    safeText(doc, it.range, x + 16, y + 36, colW - 20, 10);
+  }
+  doc.y = y + 62;
+}
+
+/**
+ * Marco normativo CGR — bloque común para todos los reportes oficiales
+ * (G/CE-018 v2 § 1.3). Inserta como anexo cerrando el documento.
+ */
+export function drawMarcoNormativo(doc: PDFDoc): void {
+  ensureSpace(doc, 220, '');
+  subsectionTitle(doc, 'Marco normativo aplicable');
+  const items = [
+    'Ley N° 1178 (SAFCO) — Sistemas de Administración y Control Gubernamentales.',
+    'D.S. 23215 — Reglamento de Atribuciones de la Contraloría General.',
+    'D.S. 23318-A — Reglamento de Responsabilidad por la Función Pública.',
+    'NE/CE-011 v2 — Normas de Auditoría Gubernamental (NAG), aprobadas mediante Resolución CGE/037/2026.',
+    'Principios, Normas Generales y Básicas de Control Interno Gubernamental.',
+    'G/CE-018 v2 (vigencia 12/2008) — Guía para la Evaluación del Proceso de Control Interno, aprobada mediante Resolución CGR/295/2008.',
+  ];
+  for (const it of items) {
+    ensureSpace(doc, 18, '');
+    doc.fillColor(COLORS.navy).font('Helvetica-Bold').fontSize(9);
+    doc.text('§', PAGE.margin + 4, doc.y, { width: 12, height: 12, lineBreak: false });
+    doc.fillColor(COLORS.textSoft).font('Helvetica').fontSize(9);
+    doc.y = drawWrappedText(doc, it, PAGE.margin + 18, doc.y, PAGE.contentWidth - 18, 12, 2) + 4;
+  }
 }

@@ -1,10 +1,12 @@
 import { prisma } from '../../config/prisma.js';
 import { AppError } from '../../shared/errors/appError.js';
-import { assertProjectAccess } from '../../shared/utils/access.js';
+import { writeAuditLog } from '../../shared/utils/audit.js';
+import { assertProjectAccess, accessibleProjectIds } from '../../shared/utils/access.js';
 import { kriRepository, computeKRIStatus } from './kri.repository.js';
 import { getIO } from '../../websocket/socket.js';
 import { WS_EVENTS } from '../../websocket/events.js';
 import { notificationService } from '../notifications/notification.service.js';
+import { invalidateDashboardCache } from '../dashboard/dashboard.service.js';
 import type {
   CreateKRIInput,
   UpdateKRIInput,
@@ -27,20 +29,23 @@ export class KRIService {
     });
     if (!component) throw AppError.notFound('Componente no encontrado');
 
-    const kri = await kriRepository.create({
-      projectId: dto.projectId,
-      componentId: dto.componentId,
-      name: dto.name,
-      description: dto.description,
-      formula: dto.formula,
-      unit: dto.unit,
-      frequency: dto.frequency,
-      greenMax: dto.greenMax,
-      yellowMax: dto.yellowMax,
-    });
+    if (dto.riskId) await this._assertRiskInProject(dto.riskId, dto.projectId);
 
-    await prisma.auditLog.create({
-      data: {
+    const created = await prisma.$transaction(async (tx) => {
+      const kri = await kriRepository.create({
+        projectId: dto.projectId,
+        componentId: dto.componentId,
+        name: dto.name,
+        description: dto.description,
+        formula: dto.formula,
+        unit: dto.unit,
+        riskId: dto.riskId,
+        frequency: dto.frequency,
+        greenMax: dto.greenMax,
+        yellowMax: dto.yellowMax,
+      }, tx);
+
+      await writeAuditLog({
         userId,
         action: 'CREATE',
         entityType: 'KRI',
@@ -55,10 +60,12 @@ export class KRIService {
           }),
         ),
         ipAddress: ipAddress ?? null,
-      },
-    });
+      }, { tx });
 
-    return kri;
+      return kri;
+    });
+    await invalidateDashboardCache(dto.projectId);
+    return created;
   }
 
   async updateKRI(id: string, dto: UpdateKRIInput, userId: string, ipAddress?: string) {
@@ -73,6 +80,8 @@ export class KRIService {
       if (!component) throw AppError.notFound('Componente no encontrado');
     }
 
+    if (dto.riskId) await this._assertRiskInProject(dto.riskId, existing.projectId);
+
     // Cambios de umbrales NO recalculan el historial — las mediciones
     // guardan su status tal como se clasificaron en su momento (inmutables).
 
@@ -82,16 +91,17 @@ export class KRIService {
     if (dto.formula !== undefined) updateData.formula = dto.formula;
     if (dto.unit !== undefined) updateData.unit = dto.unit;
     if (dto.componentId !== undefined) updateData.componentId = dto.componentId;
+    if (dto.riskId !== undefined) updateData.riskId = dto.riskId;
     if (dto.frequency !== undefined) updateData.frequency = dto.frequency;
     if (dto.greenMax !== undefined) updateData.greenMax = dto.greenMax;
     if (dto.yellowMax !== undefined) updateData.yellowMax = dto.yellowMax;
     if (dto.isActive !== undefined) updateData.isActive = dto.isActive;
 
-    const kri = await kriRepository.update(id, updateData);
+    const updated = await prisma.$transaction(async (tx) => {
+      const kri = await kriRepository.update(id, updateData, tx);
 
-    if (Object.keys(updateData).length > 0) {
-      await prisma.auditLog.create({
-        data: {
+      if (Object.keys(updateData).length > 0) {
+        await writeAuditLog({
           userId,
           action: 'UPDATE',
           entityType: 'KRI',
@@ -107,21 +117,35 @@ export class KRIService {
           ),
           newValues: JSON.parse(JSON.stringify(updateData)),
           ipAddress: ipAddress ?? null,
-        },
-      });
-    }
+        }, { tx });
+      }
 
-    return kri;
+      return kri;
+    });
+    await invalidateDashboardCache(existing.projectId);
+    return updated;
+  }
+
+  /** Ciclo COSO: el riesgo monitoreado debe existir y ser del MISMO proyecto que el KRI. */
+  private async _assertRiskInProject(riskId: string, projectId: string) {
+    const risk = await prisma.risk.findFirst({
+      where: { id: riskId, deletedAt: null },
+      select: { id: true, projectId: true },
+    });
+    if (!risk) throw AppError.notFound('Riesgo vinculado no encontrado');
+    if (risk.projectId !== projectId) {
+      throw AppError.badRequest('El riesgo vinculado no pertenece al proyecto del KRI');
+    }
   }
 
   async deleteKRI(id: string, userId: string, ipAddress?: string) {
     const existing = await kriRepository.findById(id);
     if (!existing) throw AppError.notFound('KRI no encontrado');
 
-    await kriRepository.softDelete(id);
+    await prisma.$transaction(async (tx) => {
+      await kriRepository.softDelete(id, tx);
 
-    await prisma.auditLog.create({
-      data: {
+      await writeAuditLog({
         userId,
         action: 'DELETE',
         entityType: 'KRI',
@@ -131,8 +155,9 @@ export class KRIService {
         ),
         newValues: { deletedAt: new Date().toISOString() },
         ipAddress: ipAddress ?? null,
-      },
+      }, { tx });
     });
+    await invalidateDashboardCache(existing.projectId);
   }
 
   async findKRIs(params: {
@@ -143,14 +168,30 @@ export class KRIService {
     isActive?: boolean;
     cursor?: string;
     limit?: number;
-  }) {
-    const result = await kriRepository.findAll(params);
-    if (!params.status) return result;
-    // Filtro por status se aplica post-query sobre latestMeasurement
-    const filtered = result.items.filter(
+  }, userId: string, role: string) {
+    const projectIds = await accessibleProjectIds(userId, role);
+    params = { ...params, projectIds } as typeof params;
+    if (!params.status) {
+      return kriRepository.findAll(params);
+    }
+    // El status deriva de la última medición (no es columna filtrable en DB).
+    // Para que totalCount y paginación sean correctos al filtrar por status,
+    // se traen todos los KRIs (volumen bajo) y se filtra/pagina en memoria.
+    const all = await kriRepository.findAll({ ...params, cursor: undefined, limit: 1000 });
+    const filtered = all.items.filter(
       (k) => k.latestMeasurement?.status === params.status,
     );
-    return { ...result, items: filtered, totalCount: filtered.length };
+    return {
+      items: filtered,
+      totalCount: filtered.length,
+      nextCursor: null,
+    };
+  }
+
+  /** Conteo de KRIs por status (semáforo) para las tarjetas KPI. */
+  async getStats(projectId: string | undefined, userId: string, role: string) {
+    const projectIds = await accessibleProjectIds(userId, role);
+    return kriRepository.getStatusCounts(projectId, projectIds);
   }
 
   async findById(id: string, userId?: string, role?: string) {
@@ -167,32 +208,36 @@ export class KRIService {
     dto: RecordMeasurementInput,
     userId: string,
     ipAddress?: string,
+    role?: string,
   ) {
     const kri = await kriRepository.findById(kriId);
     if (!kri) throw AppError.notFound('KRI no encontrado');
+    if (role) await assertProjectAccess(kri.projectId, userId, role);
     if (!kri.isActive) throw AppError.badRequest('No se pueden registrar mediciones en un KRI inactivo');
 
     const status = computeKRIStatus(dto.value, kri.greenMax, kri.yellowMax);
 
-    const measurement = await kriRepository.createMeasurement({
-      kriId,
-      value: dto.value,
-      status,
-      calculatedAt: dto.calculatedAt,
-    });
+    const measurement = await prisma.$transaction(async (tx) => {
+      const m = await kriRepository.createMeasurement({
+        kriId,
+        value: dto.value,
+        status,
+        calculatedAt: dto.calculatedAt,
+      }, tx);
 
-    await prisma.auditLog.create({
-      data: {
+      await writeAuditLog({
         userId,
         action: 'CREATE',
         entityType: 'KRIHistory',
-        entityId: measurement.id,
+        entityId: m.id,
         newValues: JSON.parse(
           JSON.stringify({ kriId, value: dto.value, status }),
         ),
         ipAddress: ipAddress ?? null,
-      },
+      }, { tx });
+      return m;
     });
+    await invalidateDashboardCache(kri.projectId);
 
     if (status === KRIStatus.RED) {
       void this._notifyKRIAlert(kriId, kri.projectId, kri.name, dto.value);
@@ -226,9 +271,10 @@ export class KRIService {
     }
   }
 
-  async getHistory(kriId: string, query: HistoryQueryInput) {
+  async getHistory(kriId: string, query: HistoryQueryInput, userId: string, role: string) {
     const kri = await kriRepository.findById(kriId);
     if (!kri) throw AppError.notFound('KRI no encontrado');
+    await assertProjectAccess(kri.projectId, userId, role);
     return kriRepository.findHistory(kriId, query);
   }
 }

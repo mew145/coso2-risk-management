@@ -18,7 +18,7 @@ kriRouter.use(authenticate);
 
 kriRouter.get(
   '/',
-  requireRole('ADMIN', 'GERENTE', 'SUPERVISOR', 'AUDITOR'),
+  requireRole('ADMIN', 'GERENTE', 'SUPERVISOR', 'AUDITOR', 'CONSULTOR'),
   validateQuery(KRIQueryDto),
   (req, res, next) => kriController.findAll(req, res, next),
 );
@@ -31,9 +31,16 @@ kriRouter.post(
   (req, res, next) => kriController.create(req, res, next),
 );
 
+// /stats debe ir ANTES de /:id para no ser capturado como id
+kriRouter.get(
+  '/stats',
+  requireRole('ADMIN', 'GERENTE', 'SUPERVISOR', 'AUDITOR', 'CONSULTOR'),
+  (req, res, next) => kriController.stats(req, res, next),
+);
+
 kriRouter.get(
   '/:id',
-  requireRole('ADMIN', 'GERENTE', 'SUPERVISOR', 'AUDITOR'),
+  requireRole('ADMIN', 'GERENTE', 'SUPERVISOR', 'AUDITOR', 'CONSULTOR'),
   (req, res, next) => kriController.findById(req, res, next),
 );
 
@@ -60,7 +67,7 @@ kriRouter.post(
 
 kriRouter.get(
   '/:id/history',
-  requireRole('ADMIN', 'GERENTE', 'SUPERVISOR', 'AUDITOR'),
+  requireRole('ADMIN', 'GERENTE', 'SUPERVISOR', 'AUDITOR', 'CONSULTOR'),
   validateQuery(HistoryQueryDto),
   (req, res, next) => kriController.history(req, res, next),
 );

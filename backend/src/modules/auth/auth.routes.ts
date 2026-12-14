@@ -7,6 +7,7 @@ import {
   passwordResetRateLimiter,
 } from '../../middleware/rateLimiter.middleware.js';
 import { authenticate } from '../../middleware/auth.middleware.js';
+import { requireRole } from '../../middleware/rbac.middleware.js';
 import { validate } from '../../middleware/validation.middleware.js';
 import {
   LoginDto,
@@ -14,6 +15,7 @@ import {
   ResetPasswordRequestDto,
   ResetPasswordDto,
   ChangePasswordDto,
+  SetPasswordDto,
   TotpVerifyDto,
   InviteUserDto,
   AcceptInviteDto,
@@ -68,6 +70,10 @@ authRouter.put('/change-password', authenticate, validate(ChangePasswordDto), (r
   authController.changePassword(req, res, next),
 );
 
+authRouter.post('/set-password', authenticate, validate(SetPasswordDto), (req, res, next) =>
+  authController.setPassword(req, res, next),
+);
+
 authRouter.post('/resend-verification', authenticate, (req, res, next) =>
   authController.resendVerification(req, res, next),
 );
@@ -108,7 +114,7 @@ authRouter.get('/totp/backup-codes/status', authenticate, (req, res, next) =>
 
 // ── Invitation (admin-only via users router, public accept-invite already above)
 
-authRouter.post('/invite', authenticate, validate(InviteUserDto), (req, res, next) =>
+authRouter.post('/invite', authenticate, requireRole('ADMIN'), validate(InviteUserDto), (req, res, next) =>
   authController.inviteUser(req, res, next),
 );
 

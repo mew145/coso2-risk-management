@@ -2,6 +2,7 @@ import type { OAuthProvider } from '../../../generated/prisma/enums.js';
 import { prisma } from '../../../config/prisma.js';
 import { authService, type SessionInfo } from '../auth.service.js';
 import { AppError } from '../../../shared/errors/appError.js';
+import { writeAuditLog } from '../../../shared/utils/audit.js';
 
 export interface OAuthProfile {
   provider: OAuthProvider;
@@ -76,16 +77,19 @@ export async function handleOAuthLogin(
   const tokenPair = await authService.createSessionForOAuth(user.id, user.role, sessionInfo);
 
   // Registrar login OAuth en pista de auditoría
-  await prisma.auditLog.create({
-    data: {
+  // Ruido de sesión → bestEffort (no bloquea el login si la auditoría falla)
+  await writeAuditLog(
+    {
       userId: user.id,
       action: 'LOGIN',
       entityType: 'User',
       entityId: user.id,
       ipAddress: sessionInfo.ipAddress ?? null,
       metadata: { provider: profile.provider },
+      actor: { name: user.fullName ?? null, email: user.email ?? null, role: user.role ?? null },
     },
-  });
+    { bestEffort: true },
+  );
 
   return tokenPair;
 }

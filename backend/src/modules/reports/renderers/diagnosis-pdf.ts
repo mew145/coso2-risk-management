@@ -4,7 +4,7 @@ import {
   COLORS, PAGE, drawCoverHero, drawCoverInfoGrid, drawCoverFooter, drawHeaderStrip, drawFooter,
   sectionTitle, subsectionTitle, drawTableHeader, drawTableRow, drawPill, drawScoreGauge,
   drawCallout, drawWatermark, newSectionPage,
-  formatDate, linguisticColors,
+  formatDate, linguisticColors, drawMarcoNormativo,
 } from './pdf-styles.js';
 
 export type Linguistic = 'Deficiente' | 'Aceptable' | 'Satisfactorio';
@@ -15,7 +15,7 @@ export interface ComponentResult {
   score: number | null;
   crispFuzzy: number;
   memberships: { Deficiente: number; Aceptable: number; Satisfactorio: number };
-  linguistic: Linguistic;
+  linguistic: Linguistic | null;
   rulesFired: number;
 }
 
@@ -27,7 +27,7 @@ export interface FactorResult {
   componentId: string;
   isLeaf: boolean;
   score: number | null;
-  linguistic: Linguistic;
+  linguistic: Linguistic | null;
 }
 
 export interface DiagnosisPdfInput {
@@ -41,6 +41,20 @@ export interface DiagnosisPdfInput {
   componentResults: ComponentResult[];
   factorResults: FactorResult[];
   recommendations: string[];
+  /** Diagnóstico v3: mostrar niveles oficiales de la Tabla Nº 4 (G/CE-018) */
+  cgrLabels?: boolean;
+}
+
+const ETIQUETA_CGR: Record<Linguistic, string> = {
+  Deficiente: 'Ineficaz',
+  Aceptable: 'Eficaz con salvedades',
+  Satisfactorio: 'Eficaz',
+};
+
+function nivelColors(l: Linguistic | null, cgr: boolean | undefined) {
+  // null = sin datos (VO = 0): nunca se muestra como un nivel de eficacia
+  if (l === null) return linguisticColors('NO_EVALUADO');
+  return linguisticColors(cgr ? ETIQUETA_CGR[l] : l);
 }
 
 function scoreText(score: number | null): string {
@@ -102,6 +116,8 @@ function renderAll(doc: PDFKit.PDFDocument, input: DiagnosisPdfInput): void {
     newSectionPage(doc, headerTitle);
     renderRecommendations(doc, input);
   }
+  newSectionPage(doc, headerTitle);
+  drawMarcoNormativo(doc);
   attachFooter(doc, input);
 }
 
@@ -118,7 +134,7 @@ function renderCover(doc: PDFKit.PDFDocument, input: DiagnosisPdfInput): void {
     { label: 'Cuestionario', value: `${input.questionnaireCode} · ${input.questionnaireName}` },
     { label: 'Auditor', value: input.auditorName },
     { label: 'Fecha', value: formatDate(input.generatedAt) },
-    { label: 'Motor', value: 'Mamdani · Centroide' },
+    { label: 'Motor', value: input.cgrLabels ? 'Sistema experto G/CE-018 v2 · Mamdani · Centroide' : 'Mamdani · Centroide' },
   ]);
   // Assessment global card
   const lc = linguisticColors(input.overallAssessment);
@@ -134,11 +150,13 @@ function renderCover(doc: PDFKit.PDFDocument, input: DiagnosisPdfInput): void {
 }
 
 function renderExecutiveSummary(doc: PDFKit.PDFDocument, input: DiagnosisPdfInput): void {
-  sectionTitle(doc, 'Sección 01', 'Resumen por Componente', 'Score promedio ponderado [0–1] y clasificación lingüística por componente COSO II.');
+  sectionTitle(doc, 'Sección 01', 'Resumen por Componente', input.cgrLabels
+    ? 'CPO (Calificación Proporcional Obtenida) y nivel de eficacia inferido por componente (Tabla Nº 4, G/CE-018).'
+    : 'Score promedio ponderado [0–1] y clasificación lingüística por componente COSO II.');
 
   const columns: Array<{ label: string; width: number }> = [
     { label: 'Componente', width: 200 },
-    { label: 'Score', width: 55 },
+    { label: input.cgrLabels ? 'CPO' : 'Score', width: 55 },
     { label: 'Gauge', width: 105 },
     { label: 'Clasificación', width: 125 },
   ];
@@ -157,8 +175,8 @@ function renderExecutiveSummary(doc: PDFKit.PDFDocument, input: DiagnosisPdfInpu
       } else if (colIdx === 2) {
         drawScoreGauge(doc, cellX + 6, cellY + 12, columns[2]!.width - 12, c.score);
       } else {
-        const lc = linguisticColors(c.linguistic);
-        drawPill(doc, cellX + 8, cellY + 8, 109, lc.label, lc.bg, lc.fg, 9);
+        const lc = nivelColors(c.linguistic, input.cgrLabels);
+        drawPill(doc, cellX + 8, cellY + 8, 109, lc.label, lc.bg, lc.fg, lc.label.length > 14 ? 7 : 9);
       }
     });
     y += 30;
@@ -174,7 +192,9 @@ function renderExecutiveSummary(doc: PDFKit.PDFDocument, input: DiagnosisPdfInpu
   if (doc.y + 80 < PAGE.height - PAGE.marginBottom) {
     drawCallout(doc, doc.y,
       'Síntesis del diagnóstico',
-      `Se evaluaron ${total} componente(s) sobre ${evaluatedLeaves} factor(es) hoja. Resultado: ${sat} satisfactorio(s), ${acc} aceptable(s), ${def} deficiente(s).`,
+      input.cgrLabels
+        ? `Se evaluaron ${total} componente(s) sobre ${evaluatedLeaves} factor(es) hoja. Resultado (Tabla Nº 4, G/CE-018): ${sat} eficaz(ces), ${acc} eficaz(ces) con salvedades, ${def} ineficaz(ces).`
+        : `Se evaluaron ${total} componente(s) sobre ${evaluatedLeaves} factor(es) hoja. Resultado: ${sat} satisfactorio(s), ${acc} aceptable(s), ${def} deficiente(s).`,
       def > 0 ? 'warning' : 'success',
     );
   }
@@ -195,14 +215,16 @@ function renderComponentsDetail(doc: PDFKit.PDFDocument, input: DiagnosisPdfInpu
       newSectionPage(doc, `Diagnóstico · ${input.questionnaireCode}`);
     }
     const y = doc.y;
-    const lc = linguisticColors(comp.linguistic);
+    const lc = nivelColors(comp.linguistic, input.cgrLabels);
     doc.roundedRect(PAGE.margin, y, PAGE.contentWidth, 52, 6).fill(COLORS.bgAlt);
     doc.rect(PAGE.margin, y, 4, 52).fill(lc.accent);
     doc.fillColor(COLORS.navy).font('Helvetica-Bold').fontSize(12);
     doc.text(comp.name, PAGE.margin + 14, y + 10, { width: PAGE.contentWidth - 160, height: 14, lineBreak: false, ellipsis: true });
     doc.fillColor(COLORS.muted).font('Helvetica').fontSize(8);
-    doc.text(`Score: ${scoreText(comp.score)} · Crisp: ${comp.crispFuzzy.toFixed(2)} · μ(Def)=${comp.memberships.Deficiente.toFixed(2)} · μ(Acc)=${comp.memberships.Aceptable.toFixed(2)} · μ(Sat)=${comp.memberships.Satisfactorio.toFixed(2)}`, PAGE.margin + 14, y + 28, { width: PAGE.contentWidth - 160, height: 12, lineBreak: false, ellipsis: true });
-    drawPill(doc, PAGE.margin + PAGE.contentWidth - 130, y + 18, 116, lc.label, lc.bg, lc.fg, 10);
+    doc.text(`${input.cgrLabels ? 'CPO' : 'Score'}: ${scoreText(comp.score)} · Crisp: ${comp.crispFuzzy.toFixed(2)} · ${input.cgrLabels
+      ? `Pertenencia: Ineficaz ${comp.memberships.Deficiente.toFixed(2)} / Con salvedades ${comp.memberships.Aceptable.toFixed(2)} / Eficaz ${comp.memberships.Satisfactorio.toFixed(2)}`
+      : `u(Def)=${comp.memberships.Deficiente.toFixed(2)} · u(Acc)=${comp.memberships.Aceptable.toFixed(2)} · u(Sat)=${comp.memberships.Satisfactorio.toFixed(2)}`}`, PAGE.margin + 14, y + 28, { width: PAGE.contentWidth - 160, height: 12, lineBreak: false, ellipsis: true });
+    drawPill(doc, PAGE.margin + PAGE.contentWidth - 130, y + 18, 116, lc.label, lc.bg, lc.fg, lc.label.length > 14 ? 7.5 : 10);
     doc.y = y + 60;
 
     if (sorted.length === 0) {
@@ -215,7 +237,7 @@ function renderComponentsDetail(doc: PDFKit.PDFDocument, input: DiagnosisPdfInpu
     const columns: Array<{ label: string; width: number }> = [
       { label: 'Código', width: 55 },
       { label: 'Factor', width: 220 },
-      { label: 'Score', width: 50 },
+      { label: input.cgrLabels ? 'CPO' : 'Score', width: 50 },
       { label: 'Gauge', width: 90 },
       { label: 'Class.', width: 80 },
     ];
@@ -239,8 +261,10 @@ function renderComponentsDetail(doc: PDFKit.PDFDocument, input: DiagnosisPdfInpu
         } else if (colIdx === 3) {
           drawScoreGauge(doc, cellX + 4, cellY + 8, columns[3]!.width - 8, f.score);
         } else {
-          const lcFactor = linguisticColors(f.linguistic);
-          drawPill(doc, cellX + 4, cellY + 7, columns[4]!.width - 8, lcFactor.label, lcFactor.bg, lcFactor.fg, 8);
+          const lcFactor = nivelColors(f.linguistic, input.cgrLabels);
+          // Columna angosta: abreviatura del 2° nivel
+          const factorLabel = lcFactor.label === 'Eficaz con salvedades' ? 'Con salvedades' : lcFactor.label;
+          drawPill(doc, cellX + 4, cellY + 7, columns[4]!.width - 8, factorLabel, lcFactor.bg, lcFactor.fg, factorLabel.length > 10 ? 6.5 : 8);
         }
       });
       rowY += 24;

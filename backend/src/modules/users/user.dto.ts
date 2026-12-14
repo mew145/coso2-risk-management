@@ -57,8 +57,30 @@ export const UserQueryDto = z.object({
   search: z.string().max(255).optional(),
 });
 
+const ROLE_VALUES = ['ADMIN', 'GERENTE', 'SUPERVISOR', 'AUDITOR', 'CONSULTOR'] as const;
+
+/**
+ * GET /users/assignable — `role` acepta repetido (?role=A&role=B) o lista
+ * separada por comas (?role=A,B). Se normaliza a array sin duplicados.
+ */
+export const AssignableUsersQueryDto = z.object({
+  role: z
+    .union([z.string(), z.array(z.string())])
+    .optional()
+    .transform((v) => {
+      if (v === undefined) return undefined;
+      const parts = (Array.isArray(v) ? v : [v])
+        .flatMap((x) => x.split(','))
+        .map((x) => x.trim().toUpperCase())
+        .filter((x) => x.length > 0);
+      return parts.length > 0 ? Array.from(new Set(parts)) : undefined;
+    })
+    .pipe(z.array(z.enum(ROLE_VALUES, { error: 'Rol inválido' })).max(5).optional()),
+});
+
 export type CreateUserInput = z.infer<typeof CreateUserDto>;
 export type UpdateUserInput = z.infer<typeof UpdateUserDto>;
 export type UpdateProfileInput = z.infer<typeof UpdateProfileDto>;
 export type UpdateRoleInput = z.infer<typeof UpdateRoleDto>;
 export type UserQueryInput = z.infer<typeof UserQueryDto>;
+export type AssignableUsersQueryInput = z.infer<typeof AssignableUsersQueryDto>;

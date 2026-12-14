@@ -31,6 +31,12 @@ clientRouter.get(
   (req, res, next) => clientController.findById(req, res, next),
 );
 
+clientRouter.get(
+  '/:id/metrics',
+  requireRole('ADMIN', 'GERENTE', 'SUPERVISOR', 'AUDITOR'),
+  (req, res, next) => clientController.metrics(req, res, next),
+);
+
 clientRouter.put(
   '/:id',
   requireRole('ADMIN', 'GERENTE'),

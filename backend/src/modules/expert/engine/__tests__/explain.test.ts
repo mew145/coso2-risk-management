@@ -1,7 +1,14 @@
 import { describe, it, expect } from 'vitest';
 import { buildComponentTrace } from '../explain.js';
-import { DEFAULT_ENGINE_CONFIG, DEFAULT_OUTPUT_MFS } from '../types.js';
-import type { FuzzyRuleInput, Memberships } from '../types.js';
+import { DEFAULT_ENGINE_CONFIG } from '../types.js';
+import type { FuzzyRuleInput, Memberships, OutputMFSet } from '../types.js';
+
+// MFs triangulares de prueba (fixture local; el motor v3 usa MF_TABLA4)
+const DEFAULT_OUTPUT_MFS: OutputMFSet = {
+  Deficiente: { type: 'triangular', params: [0, 0, 0.5] },
+  Aceptable: { type: 'triangular', params: [0.3, 0.5, 0.7] },
+  Satisfactorio: { type: 'triangular', params: [0.5, 1, 1] },
+};
 
 function makeMap(entries: Array<[string, Memberships]>): Map<string, Memberships> {
   return new Map(entries);

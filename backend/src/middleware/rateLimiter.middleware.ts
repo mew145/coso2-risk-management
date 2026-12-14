@@ -27,12 +27,15 @@ export const authRateLimiter = rateLimit({
 /**
  * Rate limit ESTRICTO para login (anti brute-force). 5 intentos/min por IP.
  */
+const rateLimitDisabled = process.env['NODE_ENV'] === 'test' || process.env['DISABLE_RATE_LIMIT'] === 'true';
+
 export const loginRateLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 5,
   standardHeaders: true,
   legacyHeaders: false,
   skipSuccessfulRequests: true, // no contar logins exitosos
+  skip: () => rateLimitDisabled,
   handler: rateLimitHandler('Demasiados intentos de inicio de sesión. Espera 1 minuto.'),
 });
 

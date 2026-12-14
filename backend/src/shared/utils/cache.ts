@@ -87,5 +87,6 @@ export const cacheKeys = {
   dashboardHeatmap: (projectId: string) => `dashboard:heatmap:${projectId}`,
   dashboardActivity: (projectId: string) => `dashboard:activity:${projectId}`,
   dashboardAlerts: (projectId: string) => `dashboard:alerts:${projectId}`,
+  dashboardCgr: (projectId: string) => `dashboard:cgr:${projectId}`,
   projectAllDashboard: (projectId: string) => `dashboard:*:${projectId}`,
 };

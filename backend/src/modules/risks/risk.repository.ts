@@ -1,6 +1,9 @@
 import { prisma } from '../../config/prisma.js';
 import { buildCursorArgs, buildPaginatedResult } from '../../shared/utils/pagination.js';
-import { RiskLevel } from '../../generated/prisma/client.js';
+import { RiskLevel, RiskNature, RiskOrigin, RiskResponseStrategy, type Prisma } from '../../generated/prisma/client.js';
+
+/** Cliente Prisma o transacción del llamador (atomicidad mutación+AuditLog). */
+type Db = Prisma.TransactionClient;
 
 export const riskSelect = {
   id: true,
@@ -10,9 +13,21 @@ export const riskSelect = {
   probability: true,
   impact: true,
   riskLevel: true,
+  nature: true,
   category: true,
   responsibleUserId: true,
   status: true,
+  origin: true,
+  sourceDeficiencyId: true,
+  // COSO ERM comp 4/5 (aditivo, nullable → consumidores actuales los ignoran)
+  inherentProbability: true,
+  inherentImpact: true,
+  residualProbability: true,
+  residualImpact: true,
+  residualLevel: true,
+  responseStrategy: true,
+  objectiveId: true,
+  riskEventId: true,
   version: true,
   createdAt: true,
   updatedAt: true,
@@ -47,28 +62,36 @@ export function computeRiskLevel(probability: number, impact: number): RiskLevel
 
 export class RiskRepository {
   async findById(id: string) {
-    return prisma.risk.findUnique({ where: { id }, select: riskSelect });
+    return prisma.risk.findFirst({ where: { id, deletedAt: null }, select: riskSelect });
   }
 
   async findByIdDetailed(id: string) {
-    return prisma.risk.findUnique({ where: { id }, select: riskDetailSelect });
+    return prisma.risk.findFirst({ where: { id, deletedAt: null }, select: riskDetailSelect });
   }
 
   async findAll(params: {
     search?: string;
     projectId?: string;
+    /** Tenancy: null/undefined = sin restricción; array = solo esos proyectos */
+    projectIds?: string[] | null;
     componentId?: string;
     riskLevel?: RiskLevel;
+    nature?: RiskNature;
     status?: string;
     cursor?: string;
     limit?: number;
   }) {
-    const { search, projectId, componentId, riskLevel, status, cursor, limit = 25 } = params;
+    const { search, projectId, projectIds, componentId, riskLevel, nature, status, cursor, limit = 25 } = params;
 
     const where: Record<string, unknown> = { deletedAt: null };
-    if (projectId) where.projectId = projectId;
+    if (projectIds) where.projectId = { in: projectIds };
+    if (projectId) {
+      if (projectIds && !projectIds.includes(projectId)) return buildPaginatedResult([], limit, 0);
+      where.projectId = projectId;
+    }
     if (componentId) where.componentId = componentId;
     if (riskLevel) where.riskLevel = riskLevel;
+    if (nature) where.nature = nature;
     if (status) where.status = status;
     if (search) {
       where.OR = [
@@ -102,11 +125,25 @@ export class RiskRepository {
     probability: number;
     impact: number;
     riskLevel: RiskLevel;
+    nature?: RiskNature;
     category?: string;
     responsibleUserId?: string;
     status?: string;
-  }) {
-    return prisma.risk.create({ data, select: riskSelect });
+    origin?: RiskOrigin;
+    sourceDeficiencyId?: string;
+    // COSO ERM — línea base inherente seteada al crear (= P×I)
+    inherentProbability?: number;
+    inherentImpact?: number;
+  }, db: Db = prisma) {
+    return db.risk.create({ data, select: riskSelect });
+  }
+
+  /** ¿La deficiencia ya tiene un riesgo derivado vigente? (idempotencia) */
+  async findDerivedRisk(sourceDeficiencyId: string) {
+    return prisma.risk.findFirst({
+      where: { sourceDeficiencyId, deletedAt: null },
+      select: riskSelect,
+    });
   }
 
   async update(
@@ -117,31 +154,48 @@ export class RiskRepository {
       probability: number;
       impact: number;
       riskLevel: RiskLevel;
+      nature: RiskNature;
       category: string | null;
       responsibleUserId: string | null;
       status: string;
+      // COSO ERM comp 4/5 (aditivo)
+      inherentProbability: number | null;
+      inherentImpact: number | null;
+      residualProbability: number | null;
+      residualImpact: number | null;
+      residualLevel: RiskLevel | null;
+      responseStrategy: RiskResponseStrategy | null;
+      objectiveId: string | null;
+      riskEventId: string | null;
     }>,
+    expectedVersion: number,
+    db: Db = prisma,
   ) {
-    // Increment version atómicamente con el update (optimistic locking)
-    return prisma.risk.update({
-      where: { id },
+    // Optimistic locking ATÓMICO: el WHERE incluye la versión esperada → dos PUT
+    // concurrentes con la misma versión: solo uno afecta 1 fila, el otro 0 (→ 409).
+    const { count } = await db.risk.updateMany({
+      where: { id, version: expectedVersion, deletedAt: null },
       data: { ...data, version: { increment: 1 } },
-      select: riskSelect,
     });
+    if (count === 0) return null;
+    return db.risk.findUnique({ where: { id }, select: riskSelect });
   }
 
-  async softDelete(id: string) {
-    return prisma.risk.update({
+  async softDelete(id: string, db: Db = prisma) {
+    return db.risk.update({
       where: { id },
       data: { deletedAt: new Date() },
       select: riskSelect,
     });
   }
 
-  async matrixSummary(projectId: string) {
+  async matrixSummary(projectId?: string, projectIds?: string[] | null) {
+    const where: Record<string, unknown> = { deletedAt: null };
+    if (projectIds) where.projectId = { in: projectIds };
+    if (projectId) where.projectId = projectId;
     const rows = await prisma.risk.groupBy({
       by: ['probability', 'impact', 'riskLevel'],
-      where: { projectId, deletedAt: null },
+      where,
       _count: { _all: true },
     });
     return rows.map((r) => ({
@@ -178,8 +232,8 @@ export class MitigationPlanRepository {
     deadline?: Date;
     expectedResidualRisk?: string;
     followUpStatus?: string;
-  }) {
-    return prisma.mitigationPlan.create({ data });
+  }, db: Db = prisma) {
+    return db.mitigationPlan.create({ data });
   }
 
   async update(
@@ -191,12 +245,13 @@ export class MitigationPlanRepository {
       expectedResidualRisk: string | null;
       followUpStatus: string;
     }>,
+    db: Db = prisma,
   ) {
-    return prisma.mitigationPlan.update({ where: { id }, data });
+    return db.mitigationPlan.update({ where: { id }, data });
   }
 
-  async delete(id: string) {
-    return prisma.mitigationPlan.delete({ where: { id } });
+  async delete(id: string, db: Db = prisma) {
+    return db.mitigationPlan.delete({ where: { id } });
   }
 }
 

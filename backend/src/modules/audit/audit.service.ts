@@ -1,23 +1,33 @@
 import type { Response } from 'express';
-import { prisma } from '../../config/prisma.js';
-import { AppError } from '../../shared/errors/appError.js';
 import { auditLogRepository, type AuditLogFilters } from './audit.repository.js';
+import { AppError } from '../../shared/errors/appError.js';
+import { writeAuditLog } from '../../shared/utils/audit.js';
 import type { AuditLogQueryInput, AuditLogExportQueryInput } from './audit.dto.js';
 import { streamAuditExportXlsx, type AuditExportRow } from './renderers/audit-export-xlsx.js';
 import { streamAuditExportCsv } from './renderers/audit-export-csv.js';
 
-const EXPORT_MAX_ROWS = 50000; // streaming permite mucho más volumen que buffer-in-memory
+const EXPORT_MAX_ROWS = 50000;
+
+function toFilters(q: { entityType?: string; action?: AuditLogFilters['action']; userId?: string; actorEmail?: string; dateFrom?: string; dateTo?: string }): AuditLogFilters {
+  return {
+    ...(q.entityType && { entityType: q.entityType }),
+    ...(q.action && { action: q.action }),
+    ...(q.userId && { userId: q.userId }),
+    ...(q.actorEmail && { actorEmail: q.actorEmail }),
+    ...(q.dateFrom && { dateFrom: q.dateFrom }),
+    ...(q.dateTo && { dateTo: q.dateTo }),
+  };
+}
+
+interface ExportRow {
+  id: string; action: string; entityType: string; entityId: string;
+  user: { fullName: string; email: string } | null;
+  ipAddress: string | null; previousValues: unknown; newValues: unknown; metadata: unknown; createdAt: Date;
+}
 
 export class AuditLogService {
   async findAll(query: AuditLogQueryInput) {
-    const filters: AuditLogFilters = {
-      ...(query.entityType && { entityType: query.entityType }),
-      ...(query.action && { action: query.action }),
-      ...(query.userId && { userId: query.userId }),
-      ...(query.dateFrom && { dateFrom: query.dateFrom }),
-      ...(query.dateTo && { dateTo: query.dateTo }),
-    };
-    return auditLogRepository.findAll(filters, query.cursor, query.limit);
+    return auditLogRepository.findAll(toFilters(query), query.cursor, query.limit);
   }
 
   async findById(id: string) {
@@ -26,32 +36,34 @@ export class AuditLogService {
     return result;
   }
 
-  /**
-   * Export streaming: pipea directo al Response sin construir buffer en memoria.
-   * Maneja XLSX vía ExcelJS streaming writer + CSV vía line-by-line writes.
-   * Memoria pico: ~1 batch (500 rows) en lugar de 50K rows completas.
-   */
+  async getEntityHistory(entityType: string, entityId: string, cursor?: string, limit?: number) {
+    return auditLogRepository.findByEntity(entityType, entityId, cursor, limit);
+  }
+
+  /** Verifica la integridad de la cadena de hashes (solo lectura, no escribe). */
+  async verify() {
+    return auditLogRepository.verifyChain();
+  }
+
+  async getStats(dateFrom?: string, dateTo?: string) {
+    const [stats, integrity] = await Promise.all([
+      auditLogRepository.stats(dateFrom, dateTo),
+      auditLogRepository.verifyChain(),
+    ]);
+    return { ...stats, integrity };
+  }
+
   async exportLogsStream(
     query: AuditLogExportQueryInput,
     res: Response,
     userId: string,
     ipAddress?: string,
   ): Promise<void> {
-    const filters: AuditLogFilters = {
-      ...(query.entityType && { entityType: query.entityType }),
-      ...(query.action && { action: query.action }),
-      ...(query.userId && { userId: query.userId }),
-      ...(query.dateFrom && { dateFrom: query.dateFrom }),
-      ...(query.dateTo && { dateTo: query.dateTo }),
-    };
-
+    const filters = toFilters(query);
     const generatedAt = new Date();
     const stamp = generatedAt.toISOString().slice(0, 10);
 
-    // Convertir batches del repository en rows tipadas
-    const mapBatch = (
-      batch: Awaited<ReturnType<typeof auditLogRepository.findAllForExport>>,
-    ): AuditExportRow[] =>
+    const mapBatch = (batch: ExportRow[]): AuditExportRow[] =>
       batch.map((r) => ({
         id: r.id,
         action: r.action,
@@ -68,7 +80,7 @@ export class AuditLogService {
 
     async function* rowIterator() {
       for await (const batch of auditLogRepository.streamExport(filters, EXPORT_MAX_ROWS, 500)) {
-        yield mapBatch(batch);
+        yield mapBatch(batch as unknown as ExportRow[]);
       }
     }
 
@@ -81,12 +93,8 @@ export class AuditLogService {
       return;
     }
 
-    res.setHeader(
-      'Content-Type',
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    );
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="auditoria-${stamp}.xlsx"`);
-
     const { rowCount } = await streamAuditExportXlsx(res, {
       generatedAt,
       filters: filters as Record<string, string | undefined>,
@@ -96,22 +104,15 @@ export class AuditLogService {
     await this._logExport(userId, ipAddress, 'xlsx', rowCount, filters);
   }
 
-  private async _logExport(
-    userId: string,
-    ipAddress: string | undefined,
-    format: string,
-    rowCount: number,
-    filters: AuditLogFilters,
-  ): Promise<void> {
-    await prisma.auditLog.create({
-      data: {
-        userId,
-        action: 'EXPORT',
-        entityType: 'AuditLog',
-        entityId: 'export',
-        newValues: { format, rowCount, filters: { ...filters } } as never,
-        ipAddress: ipAddress ?? null,
-      },
+  private async _logExport(userId: string, ipAddress: string | undefined, format: string, rowCount: number, filters: AuditLogFilters): Promise<void> {
+    // EXPORT es acción encadenada → pasa por writeAuditLog (seq/hash).
+    await writeAuditLog({
+      userId,
+      action: 'EXPORT',
+      entityType: 'AuditLog',
+      entityId: 'export',
+      newValues: { format, rowCount, filters: { ...filters } },
+      ipAddress: ipAddress ?? null,
     });
   }
 }

@@ -54,6 +54,8 @@ export function buildComponentTrace(
     clippedRules.push({ clip: weighted, consequent: rule.consequent.linguisticValue });
     fired.push({
       ruleId: rule.id,
+      code: rule.code ?? null,
+      source: rule.source ?? null,
       antecedentMu: weighted,
       antecedentBreakdown: breakdown,
       consequent: rule.consequent.linguisticValue,
@@ -85,20 +87,4 @@ export function buildComponentTrace(
     },
     clippedRules,
   };
-}
-
-// Sensitivity: hypothetical defuzz if one factor's score changes by delta
-export function sensitivityDelta(
-  componentId: string,
-  rules: FuzzyRuleInput[],
-  factorMemberships: Map<string, Memberships>,
-  targetFactorId: string,
-  targetMemberships: Memberships,
-  outputMFs: OutputMFSet,
-  config: EngineConfig,
-): number {
-  const hypothetical = new Map(factorMemberships);
-  hypothetical.set(targetFactorId, targetMemberships);
-  const { trace } = buildComponentTrace(componentId, rules, hypothetical, outputMFs, config);
-  return trace.defuzzedOutput;
 }

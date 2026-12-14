@@ -2,6 +2,7 @@ import { prisma } from '../../config/prisma.js';
 import { AppError } from '../../shared/errors/appError.js';
 import { sendEmail, buildNotificationEmail } from '../../shared/utils/email.js';
 import { logger } from '../../shared/utils/logger.js';
+import { writeAuditLog } from '../../shared/utils/audit.js';
 import type { NotificationQueryInput } from './notification.dto.js';
 
 export interface NotifyOptions {
@@ -62,17 +63,20 @@ export class NotificationService {
     const notif = await prisma.notification.findUnique({ where: { id } });
     if (!notif || notif.userId !== userId) throw AppError.notFound('Notificación no encontrada');
 
-    await prisma.notification.delete({ where: { id } });
-
-    await prisma.auditLog.create({
-      data: {
-        userId,
-        action: 'DELETE',
-        entityType: 'Notification',
-        entityId: id,
-        previousValues: { type: notif.type, title: notif.title, isRead: notif.isRead },
-        ipAddress: ipAddress ?? null,
-      },
+    // Borrado + AuditLog atómicos
+    await prisma.$transaction(async (tx) => {
+      await tx.notification.delete({ where: { id } });
+      await writeAuditLog(
+        {
+          userId,
+          action: 'DELETE',
+          entityType: 'Notification',
+          entityId: id,
+          previousValues: { type: notif.type, title: notif.title, isRead: notif.isRead },
+          ipAddress: ipAddress ?? null,
+        },
+        { tx },
+      );
     });
   }
 

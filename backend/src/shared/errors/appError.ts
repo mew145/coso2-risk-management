@@ -43,8 +43,34 @@ export function globalErrorHandler(
   _next: NextFunction,
 ): void {
   if (err instanceof AppError) {
+    // validate()/validateQuery() adjuntan el detalle por campo en `errors`: devolverlo al cliente
+    const detail = (err as AppError & { errors?: Array<{ field?: string; code?: string; message: string }> }).errors;
     res.status(err.statusCode).json(
-      errorResponse(err.message, [{ code: err.code, message: err.message }]),
+      errorResponse(
+        err.message,
+        Array.isArray(detail) && detail.length > 0
+          ? detail.map((d) => ({ code: d.code ?? err.code, message: d.field ? `${d.field}: ${d.message}` : d.message }))
+          : [{ code: err.code, message: err.message }],
+      ),
+    );
+    return;
+  }
+
+  // body-parser: payload demasiado grande → 413 (no 500). type 'entity.too.large'.
+  const bodyErr = err as Error & { type?: string; status?: number; statusCode?: number };
+  if (bodyErr.type === 'entity.too.large' || bodyErr.status === 413 || bodyErr.statusCode === 413) {
+    res.status(413).json(
+      errorResponse('Payload demasiado grande', [
+        { code: 'PAYLOAD_TOO_LARGE', message: 'El cuerpo de la solicitud excede el límite permitido' },
+      ]),
+    );
+    return;
+  }
+
+  // body-parser: JSON malformado → 400 (no 500).
+  if (bodyErr.type === 'entity.parse.failed' || (bodyErr.status === 400 && err instanceof SyntaxError)) {
+    res.status(400).json(
+      errorResponse('JSON inválido', [{ code: 'BAD_REQUEST', message: 'El cuerpo de la solicitud no es JSON válido' }]),
     );
     return;
   }

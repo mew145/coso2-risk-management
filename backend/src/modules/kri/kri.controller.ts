@@ -30,7 +30,7 @@ export class KRIController {
         isActive: q.isActive,
         cursor: q.cursor,
         limit: q.limit,
-      });
+      }, getUser(req).userId, getUser(req).role);
       res.json(successResponse(result, 'KRIs obtenidos exitosamente'));
     } catch (err) {
       next(err);
@@ -43,6 +43,17 @@ export class KRIController {
       const { userId } = getUser(req);
       const kri = await kriService.createKRI(dto, userId, getIp(req));
       res.status(201).json(successResponse(kri, 'KRI creado exitosamente'));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async stats(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
+      const { userId, role } = getUser(req);
+      const result = await kriService.getStats(projectId, userId, role);
+      res.json(successResponse(result, 'Estadísticas de KRI obtenidas exitosamente'));
     } catch (err) {
       next(err);
     }
@@ -82,12 +93,13 @@ export class KRIController {
   async recordMeasurement(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const dto = req.body as RecordMeasurementInput;
-      const { userId } = getUser(req);
+      const { userId, role } = getUser(req);
       const measurement = await kriService.recordMeasurement(
         req.params.id as string,
         dto,
         userId,
         getIp(req),
+        role,
       );
       res.status(201).json(successResponse(measurement, 'Medición registrada exitosamente'));
     } catch (err) {
@@ -98,7 +110,8 @@ export class KRIController {
   async history(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const q = req.query as unknown as HistoryQueryInput;
-      const history = await kriService.getHistory(req.params.id as string, q);
+      const { userId, role } = getUser(req);
+      const history = await kriService.getHistory(req.params.id as string, q, userId, role);
       res.json(successResponse(history, 'Historial obtenido exitosamente'));
     } catch (err) {
       next(err);

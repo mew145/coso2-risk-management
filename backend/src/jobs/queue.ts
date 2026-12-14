@@ -18,6 +18,10 @@ function getBullMqConnection(): Redis {
     bullmqConnection = new Redis(env.REDIS_URL, {
       maxRetriesPerRequest: null,
     });
+    // Sin handler, ioredis emite "Unhandled error event" y ensucia logs/proceso cuando Redis no está
+    bullmqConnection.on('error', (err) => {
+      logger.warn('bullmq redis: error de conexión', { message: err.message });
+    });
   }
   return bullmqConnection;
 }

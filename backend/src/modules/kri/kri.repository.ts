@@ -1,6 +1,10 @@
 import { prisma } from '../../config/prisma.js';
 import { buildCursorArgs, buildPaginatedResult } from '../../shared/utils/pagination.js';
 import { KRIStatus } from '../../generated/prisma/client.js';
+import type { Prisma } from '../../generated/prisma/client.js';
+
+/** Cliente Prisma o de transacción: permite escribir mutación + AuditLog atómicamente. */
+type Db = Prisma.TransactionClient;
 
 export const kriSelect = {
   id: true,
@@ -10,6 +14,7 @@ export const kriSelect = {
   description: true,
   formula: true,
   unit: true,
+  riskId: true,
   frequency: true,
   greenMax: true,
   yellowMax: true,
@@ -24,6 +29,9 @@ export const kriDetailSelect = {
   component: { select: { id: true, name: true, orderIndex: true } },
   history: {
     orderBy: { calculatedAt: 'desc' as const },
+    // Acotado: el detalle solo necesita las últimas mediciones (tendencia/último valor).
+    // El historial completo con filtro de fechas va por GET /kri/:id/history.
+    take: 100,
     select: {
       id: true,
       kriId: true,
@@ -56,15 +64,18 @@ export class KRIRepository {
   async findAll(params: {
     search?: string;
     projectId?: string;
+    /** Tenancy: null/undefined = sin restricción; array = solo esos proyectos */
+    projectIds?: string[] | null;
     componentId?: string;
     isActive?: boolean;
     cursor?: string;
     limit?: number;
   }) {
-    const { search, projectId, componentId, isActive, cursor, limit = 25 } = params;
+    const { search, projectId, projectIds, componentId, isActive, cursor, limit = 25 } = params;
 
     const where: Record<string, unknown> = { deletedAt: null };
-    if (projectId) where.projectId = projectId;
+    if (projectIds) where.projectId = { in: projectIds };
+    if (projectId) where.projectId = projectIds && !projectIds.includes(projectId) ? { in: [] } : projectId;
     if (componentId) where.componentId = componentId;
     if (isActive !== undefined) where.isActive = isActive;
     if (search) {
@@ -109,11 +120,12 @@ export class KRIRepository {
     description?: string;
     formula: string;
     unit?: string;
+    riskId?: string;
     frequency?: string;
     greenMax: number;
     yellowMax: number;
-  }) {
-    return prisma.kRI.create({ data, select: kriSelect });
+  }, db: Db = prisma) {
+    return db.kRI.create({ data, select: kriSelect });
   }
 
   async update(
@@ -124,17 +136,19 @@ export class KRIRepository {
       formula: string;
       unit: string | null;
       componentId: string;
+      riskId: string | null;
       frequency: string;
       greenMax: number;
       yellowMax: number;
       isActive: boolean;
     }>,
+    db: Db = prisma,
   ) {
-    return prisma.kRI.update({ where: { id }, data, select: kriSelect });
+    return db.kRI.update({ where: { id }, data, select: kriSelect });
   }
 
-  async softDelete(id: string) {
-    return prisma.kRI.update({
+  async softDelete(id: string, db: Db = prisma) {
+    return db.kRI.update({
       where: { id },
       data: { deletedAt: new Date() },
       select: kriSelect,
@@ -146,8 +160,8 @@ export class KRIRepository {
     value: number;
     status: KRIStatus;
     calculatedAt?: Date;
-  }) {
-    return prisma.kRIHistory.create({
+  }, db: Db = prisma) {
+    return db.kRIHistory.create({
       data: {
         kriId: data.kriId,
         value: data.value,
@@ -170,12 +184,54 @@ export class KRIRepository {
         ...(to ? { lte: to } : {}),
       };
     }
-    return prisma.kRIHistory.findMany({
+    const [items, totalCount] = await Promise.all([
+      prisma.kRIHistory.findMany({
+        where,
+        orderBy: { calculatedAt: 'desc' },
+        take: limit,
+        select: { id: true, kriId: true, value: true, status: true, calculatedAt: true },
+      }),
+      prisma.kRIHistory.count({ where }),
+    ]);
+    // totalCount = total en el rango (puede ser > items.length si se truncó por limit)
+    return { items, totalCount, limit, truncated: totalCount > items.length };
+  }
+
+  /**
+   * Cuenta KRIs por status (semáforo) según su última medición.
+   * El status NO se persiste en KRI; deriva de la última fila de KRIHistory.
+   * Volumen bajo (KRIs por proyecto) → se calcula en memoria sobre todos.
+   */
+  async getStatusCounts(projectId?: string, projectIds?: string[] | null) {
+    const where: Record<string, unknown> = { deletedAt: null };
+    if (projectIds) where.projectId = { in: projectIds };
+    if (projectId) where.projectId = projectIds && !projectIds.includes(projectId) ? { in: [] } : projectId;
+
+    const kris = await prisma.kRI.findMany({
       where,
-      orderBy: { calculatedAt: 'desc' },
-      take: limit,
-      select: { id: true, kriId: true, value: true, status: true, calculatedAt: true },
+      select: {
+        id: true,
+        history: {
+          orderBy: { calculatedAt: 'desc' as const },
+          take: 1,
+          select: { status: true },
+        },
+      },
     });
+
+    const counts = {
+      total: kris.length,
+      GREEN: 0,
+      YELLOW: 0,
+      RED: 0,
+      SIN_MEDICION: 0,
+    };
+    for (const k of kris) {
+      const status = k.history[0]?.status;
+      if (!status) counts.SIN_MEDICION += 1;
+      else counts[status] += 1;
+    }
+    return counts;
   }
 
   async findLatestMeasurement(kriId: string) {

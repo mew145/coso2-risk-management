@@ -3,7 +3,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { env } from '../../config/env.js';
 import { prisma } from '../../config/prisma.js';
 import { AppError } from '../../shared/errors/appError.js';
+import { writeAuditLog } from '../../shared/utils/audit.js';
 import { sendEmail } from '../../shared/utils/email.js';
+import { invalidateUserSessionsCache } from '../../shared/utils/session-cache.js';
 import { userRepository, type UserFilters } from './user.repository.js';
 import type { CreateUserInput, UpdateUserInput, UpdateProfileInput } from './user.dto.js';
 import type { Role } from '../../generated/prisma/client.js';
@@ -29,27 +31,35 @@ export class UserService {
       passwordHash = await bcrypt.hash(dto.password, BCRYPT_COST_FACTOR);
     }
 
-    const user = await userRepository.create({
-      email: dto.email,
-      fullName: dto.fullName,
-      role: dto.role as Role,
-      isActive: dto.isActive,
-      passwordHash,
+    // Mutación + AuditLog atómicos (si la auditoría falla, el usuario no se crea)
+    const user = await prisma.$transaction(async (tx) => {
+      const created = await userRepository.create(
+        {
+          email: dto.email,
+          fullName: dto.fullName,
+          role: dto.role as Role,
+          isActive: dto.isActive,
+          passwordHash,
+        },
+        tx,
+      );
+
+      await writeAuditLog(
+        {
+          userId: adminId,
+          action: 'CREATE',
+          entityType: 'User',
+          entityId: created.id,
+          newValues: { email: dto.email, fullName: dto.fullName, role: dto.role, isActive: dto.isActive },
+          ipAddress: ipAddress ?? null,
+        },
+        { tx },
+      );
+
+      return created;
     });
 
-    // Audit log
-    await prisma.auditLog.create({
-      data: {
-        userId: adminId,
-        action: 'CREATE',
-        entityType: 'User',
-        entityId: user.id,
-        newValues: { email: dto.email, fullName: dto.fullName, role: dto.role, isActive: dto.isActive },
-        ipAddress: ipAddress ?? null,
-      },
-    });
-
-    // Send welcome email with activation link for password-based users
+    // Email de bienvenida con link de activación (post-commit: no debe revertir el alta)
     if (dto.password) {
       await this.sendWelcomeEmail(user.id, dto.email, dto.fullName);
     }
@@ -73,6 +83,17 @@ export class UserService {
       }
     }
 
+    // Un ADMIN no puede cambiar su propio rol ni desactivarse por esta vía
+    // (evita auto-bloqueo y escalamiento/degradación sin un segundo administrador).
+    if (id === adminId) {
+      if (dto.role !== undefined && dto.role !== existing.role) {
+        throw AppError.forbidden('No puedes cambiar tu propio rol');
+      }
+      if (dto.isActive !== undefined && dto.isActive !== existing.isActive) {
+        throw AppError.forbidden('No puedes activar/desactivar tu propia cuenta');
+      }
+    }
+
     const previousValues: Record<string, string | boolean | null> = {};
     const newValues: Record<string, string | boolean | null> = {};
 
@@ -83,28 +104,51 @@ export class UserService {
       }
     }
 
-    const user = await userRepository.update(id, {
-      ...(dto.fullName !== undefined && { fullName: dto.fullName }),
-      ...(dto.email !== undefined && { email: dto.email }),
-      ...(dto.role !== undefined && { role: dto.role as Role }),
-      ...(dto.isActive !== undefined && { isActive: dto.isActive }),
+    // Cambio de rol o de estado → revocar sesiones (los refresh tokens viejos
+    // dejan de servir y el usuario re-inicia con el rol/estado vigente).
+    const privilegeChanged = 'role' in newValues || 'isActive' in newValues;
+
+    // Update + revocación de sesiones + AuditLog atómicos
+    const updated = await prisma.$transaction(async (tx) => {
+      const user = await userRepository.update(
+        id,
+        {
+          ...(dto.fullName !== undefined && { fullName: dto.fullName }),
+          ...(dto.email !== undefined && { email: dto.email }),
+          ...(dto.role !== undefined && { role: dto.role as Role }),
+          ...(dto.isActive !== undefined && { isActive: dto.isActive }),
+        },
+        tx,
+      );
+
+      let sessionsRevoked = 0;
+      if (privilegeChanged) {
+        sessionsRevoked = (await userRepository.revokeAllSessions(id, tx)).count;
+      }
+
+      if (Object.keys(newValues).length > 0) {
+        await writeAuditLog(
+          {
+            userId: adminId,
+            action: 'UPDATE',
+            entityType: 'User',
+            entityId: id,
+            previousValues,
+            newValues,
+            ipAddress: ipAddress ?? null,
+            ...(privilegeChanged && { metadata: { sessionsRevoked } }),
+          },
+          { tx },
+        );
+      }
+
+      return user;
     });
 
-    if (Object.keys(newValues).length > 0) {
-      await prisma.auditLog.create({
-        data: {
-          userId: adminId,
-          action: 'UPDATE',
-          entityType: 'User',
-          entityId: id,
-          previousValues,
-          newValues,
-          ipAddress: ipAddress ?? null,
-        },
-      });
-    }
+    // Post-commit: los access tokens vigentes del usuario dejan de valer de inmediato
+    if (privilegeChanged) await invalidateUserSessionsCache(id);
 
-    return user;
+    return updated;
   }
 
   /**
@@ -120,20 +164,28 @@ export class UserService {
       throw AppError.badRequest('No puedes desactivar tu propia cuenta');
     }
 
-    await userRepository.softDelete(id);
-    await userRepository.revokeAllSessions(id);
+    // Soft delete + revocación de sesiones + AuditLog atómicos
+    await prisma.$transaction(async (tx) => {
+      await userRepository.softDelete(id, tx);
+      const { count: sessionsRevoked } = await userRepository.revokeAllSessions(id, tx);
 
-    await prisma.auditLog.create({
-      data: {
-        userId: adminId,
-        action: 'DELETE',
-        entityType: 'User',
-        entityId: id,
-        previousValues: { isActive: existing.isActive, deletedAt: existing.deletedAt },
-        newValues: { isActive: false, deletedAt: new Date().toISOString() },
-        ipAddress: ipAddress ?? null,
-      },
+      await writeAuditLog(
+        {
+          userId: adminId,
+          action: 'DELETE',
+          entityType: 'User',
+          entityId: id,
+          previousValues: { isActive: existing.isActive, deletedAt: existing.deletedAt },
+          newValues: { isActive: false, deletedAt: new Date().toISOString() },
+          ipAddress: ipAddress ?? null,
+          metadata: { sessionsRevoked },
+        },
+        { tx },
+      );
     });
+
+    // Post-commit: invalidar cache de sesiones del usuario desactivado
+    await invalidateUserSessionsCache(id);
   }
 
   /**
@@ -144,7 +196,16 @@ export class UserService {
     if (!user) {
       throw AppError.notFound('Usuario no encontrado');
     }
-    return user;
+    // hasPassword + proveedores OAuth (sin exponer el hash) — para Configuración
+    const cred = await prisma.user.findUnique({
+      where: { id },
+      select: { passwordHash: true, oauthAccounts: { select: { provider: true } } },
+    });
+    return {
+      ...user,
+      hasPassword: !!cred?.passwordHash,
+      oauthProviders: cred?.oauthAccounts.map((o) => o.provider) ?? [],
+    };
   }
 
   /**
@@ -152,6 +213,14 @@ export class UserService {
    */
   async findAll(filters: UserFilters, cursor?: string, limit = 25) {
     return userRepository.findAll(filters, cursor, limit);
+  }
+
+  /**
+   * Usuarios asignables (selectores de equipo/auditor). Solo activos y no
+   * eliminados, campos mínimos, ordenados por nombre, tope 200. Lectura: sin AuditLog.
+   */
+  async findAssignable(roles?: Role[]) {
+    return userRepository.findAssignable(roles);
   }
 
   /**
@@ -178,40 +247,82 @@ export class UserService {
       throw AppError.badRequest('El usuario ya tiene este rol asignado');
     }
 
-    const user = await userRepository.update(id, { role: newRole as Role });
+    // Cambio de rol + revocación de sesiones + AuditLog atómicos
+    const updated = await prisma.$transaction(async (tx) => {
+      const user = await userRepository.update(id, { role: newRole as Role }, tx);
+      // Rol nuevo → revocar sesiones para que no sigan operando con el rol anterior
+      const { count: sessionsRevoked } = await userRepository.revokeAllSessions(id, tx);
 
-    // Audit trail: record role change with previous role, new role, and admin who made the change
-    await prisma.auditLog.create({
-      data: {
-        userId: adminId,
-        action: 'UPDATE',
-        entityType: 'User',
-        entityId: id,
-        previousValues: { role: previousRole },
-        newValues: { role: newRole },
-        ipAddress: ipAddress ?? null,
-        metadata: { type: 'role_change', adminId },
-      },
+      await writeAuditLog(
+        {
+          userId: adminId,
+          action: 'UPDATE',
+          entityType: 'User',
+          entityId: id,
+          previousValues: { role: previousRole },
+          newValues: { role: newRole },
+          ipAddress: ipAddress ?? null,
+          metadata: { type: 'role_change', adminId, sessionsRevoked },
+        },
+        { tx },
+      );
+
+      return user;
     });
 
-    return user;
+    // Post-commit: el rol anterior deja de valer de inmediato
+    await invalidateUserSessionsCache(id);
+
+    return updated;
   }
 
   /**
    * Update own profile (any authenticated user).
    */
-  async updateProfile(id: string, dto: UpdateProfileInput): Promise<unknown> {
+  async updateProfile(id: string, dto: UpdateProfileInput, ipAddress?: string): Promise<unknown> {
     const existing = await userRepository.findById(id);
     if (!existing) {
       throw AppError.notFound('Usuario no encontrado');
     }
 
-    const user = await userRepository.update(id, {
-      ...(dto.fullName !== undefined && { fullName: dto.fullName }),
-      ...(dto.avatarUrl !== undefined && { avatarUrl: dto.avatarUrl }),
-    });
+    const previousValues: Record<string, string | null> = {};
+    const newValues: Record<string, string | null> = {};
+    for (const key of ['fullName', 'avatarUrl'] as const) {
+      if (dto[key] !== undefined && dto[key] !== existing[key]) {
+        previousValues[key] = (existing[key] as string | null) ?? null;
+        newValues[key] = (dto[key] as string | null) ?? null;
+      }
+    }
 
-    return user;
+    // Update de perfil + AuditLog atómicos
+    return prisma.$transaction(async (tx) => {
+      const user = await userRepository.update(
+        id,
+        {
+          ...(dto.fullName !== undefined && { fullName: dto.fullName }),
+          ...(dto.avatarUrl !== undefined && { avatarUrl: dto.avatarUrl }),
+        },
+        tx,
+      );
+
+      if (Object.keys(newValues).length > 0) {
+        await writeAuditLog(
+          {
+            userId: id,
+            action: 'UPDATE',
+            entityType: 'User',
+            entityId: id,
+            previousValues,
+            newValues,
+            ...(ipAddress !== undefined && { ipAddress }),
+            metadata: { type: 'profile_update' },
+          },
+          { tx },
+        );
+      }
+
+      return user;
+    });
   }
 
   /**

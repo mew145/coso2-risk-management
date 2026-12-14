@@ -7,6 +7,10 @@ import { env } from '../../config/env.js';
 import { prisma } from '../../config/prisma.js';
 import { AppError } from '../../shared/errors/appError.js';
 import { authRepository } from './auth.repository.js';
+import { writeAuditLog } from '../../shared/utils/audit.js';
+import { logger } from '../../shared/utils/logger.js';
+import { getRedisClient } from '../../config/redis.js';
+import { invalidateSessionCache, invalidateUserSessionsCache } from '../../shared/utils/session-cache.js';
 import { sendEmail, buildPasswordResetEmail, buildInvitationEmail, buildEmailVerificationEmail } from '../../shared/utils/email.js';
 import type { InviteUserInput } from './auth.dto.js';
 
@@ -26,6 +30,68 @@ const PASSWORD_COMPLEXITY_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0
 // Mismo cost factor 12 que en hashPassword → tiempo de comparación equivalente.
 // Generado offline con bcrypt.hashSync('dummy_password_2024', 12).
 const DUMMY_HASH = '$2b$12$LFqVO7CXTLkXyPhHRzkP6e8K1xPzqXPiBz9Ej7ZmM0/HrqWvBxOAS';
+
+/** Ventana en la que un token rotado reutilizado se considera carrera legítima (multi-pestaña). */
+const REUSE_GRACE_MS = 30 * 1000;
+const ROTATED_KEY_PREFIX = 'auth:rt:rotated:';
+const REDIS_TIMEOUT_MS = 500;
+
+/** sha256 hex del refresh token — es lo que se persiste en Session.refreshToken. */
+export function hashRefreshToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
+}
+
+async function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      p,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('redis timeout')), ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+interface RotatedTokenInfo {
+  userId: string;
+  sessionId: string;
+  rotatedAt: number;
+}
+
+/** Registra el hash rotado (best-effort: sin Redis no hay detección de reuso, solo rechazo). */
+async function rememberRotatedToken(tokenHash: string, userId: string, sessionId: string): Promise<void> {
+  try {
+    const info: RotatedTokenInfo = { userId, sessionId, rotatedAt: Date.now() };
+    await withTimeout(
+      getRedisClient().set(
+        ROTATED_KEY_PREFIX + tokenHash,
+        JSON.stringify(info),
+        'PX',
+        REFRESH_TOKEN_EXPIRY_MS,
+      ),
+      REDIS_TIMEOUT_MS,
+    );
+  } catch (err) {
+    logger.warn('auth: no se pudo registrar refresh token rotado (detección de reuso degradada)', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+async function lookupRotatedToken(tokenHash: string): Promise<RotatedTokenInfo | null> {
+  try {
+    const raw = await withTimeout(getRedisClient().get(ROTATED_KEY_PREFIX + tokenHash), REDIS_TIMEOUT_MS);
+    return raw ? (JSON.parse(raw) as RotatedTokenInfo) : null;
+  } catch (err) {
+    logger.warn('auth: no se pudo consultar refresh tokens rotados', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return null;
+  }
+}
 
 export interface TokenPair {
   accessToken: string;
@@ -81,46 +147,27 @@ export class AuthService {
       const updateData: { failedLoginAttempts: number; lockedUntil?: Date } = {
         failedLoginAttempts: newAttempts,
       };
-
-      if (newAttempts >= MAX_FAILED_ATTEMPTS) {
+      const locked = newAttempts >= MAX_FAILED_ATTEMPTS;
+      if (locked) {
         updateData.lockedUntil = new Date(Date.now() + LOCKOUT_DURATION_MS);
       }
 
-      await prisma.user.update({
-        where: { id: user.id },
-        data: updateData,
+      await this._recordFailedLogin(user.id, updateData, {
+        userId: user.id,
+        action: locked ? 'ACCOUNT_LOCKED' : 'LOGIN_FAILED',
+        entityType: 'User',
+        entityId: user.id,
+        ipAddress: sessionInfo.ipAddress ?? null,
+        metadata: locked
+          ? { reason: 'Excedió intentos fallidos de inicio de sesión', attempts: newAttempts }
+          : { attempts: newAttempts },
       });
 
-      if (newAttempts >= MAX_FAILED_ATTEMPTS) {
-        // Log account locked event in audit trail
-        await prisma.auditLog.create({
-          data: {
-            userId: user.id,
-            action: 'ACCOUNT_LOCKED',
-            entityType: 'User',
-            entityId: user.id,
-            ipAddress: sessionInfo.ipAddress ?? null,
-            metadata: { reason: 'Excedió intentos fallidos de inicio de sesión', attempts: newAttempts },
-          },
-        });
-
+      if (locked) {
         throw AppError.unauthorized(
           'Cuenta bloqueada temporalmente por múltiples intentos fallidos. Intente en 15 minutos',
         );
       }
-
-      // Log failed login attempt
-      await prisma.auditLog.create({
-        data: {
-          userId: user.id,
-          action: 'LOGIN_FAILED',
-          entityType: 'User',
-          entityId: user.id,
-          ipAddress: sessionInfo.ipAddress ?? null,
-          metadata: { attempts: newAttempts },
-        },
-      });
-
       throw AppError.unauthorized('Credenciales inválidas');
     }
 
@@ -165,56 +212,98 @@ export class AuthService {
     const tokenPair = await this.createSession(user.id, user.role, sessionInfo);
 
     // Log successful login
-    await prisma.auditLog.create({
-      data: {
-        userId: user.id,
-        action: 'LOGIN',
-        entityType: 'User',
-        entityId: user.id,
-        ipAddress: sessionInfo.ipAddress ?? null,
-      },
-    });
+    await writeAuditLog({
+      userId: user.id,
+      action: 'LOGIN',
+      entityType: 'User',
+      entityId: user.id,
+      ipAddress: sessionInfo.ipAddress ?? null,
+    }, { bestEffort: true });
 
     return tokenPair;
   }
 
   /**
+   * Persiste el contador de intentos fallidos (+ bloqueo) y su evento de auditoría
+   * (LOGIN_FAILED / ACCOUNT_LOCKED) en UNA transacción → contador y AuditLog consistentes.
+   * Si la auditoría falla, el contador NO debe perderse (es el control anti fuerza bruta):
+   * se reintenta el update solo, sin auditoría, y se loguea (ruido de sesión = best-effort).
+   */
+  private async _recordFailedLogin(
+    userId: string,
+    updateData: { failedLoginAttempts: number; lockedUntil?: Date },
+    audit: Parameters<typeof writeAuditLog>[0],
+  ): Promise<void> {
+    try {
+      await prisma.$transaction(async (tx) => {
+        await tx.user.update({ where: { id: userId }, data: updateData });
+        await writeAuditLog(audit, { tx });
+      });
+    } catch (err) {
+      logger.error('auth: no se pudo auditar el intento fallido; se persiste solo el contador', {
+        userId,
+        action: audit.action,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      await prisma.user.update({ where: { id: userId }, data: updateData });
+    }
+  }
+
+  /**
    * Refresh an access token using a valid refresh token.
    * Returns a new token pair and rotates the refresh token.
+   *
+   * Seguridad:
+   * - En BD solo se guarda sha256(refreshToken) (Session.refreshToken = hash).
+   * - Rotación atómica: updateMany WHERE refreshToken = hashViejo → si otra petición
+   *   ya rotó (count 0), se rechaza.
+   * - Detección de reutilización: al rotar se registra el hash viejo en Redis
+   *   (TTL = vida del refresh). Si llega un token desconocido que coincide con uno
+   *   rotado (fuera de una ventana de gracia por carreras multi-pestaña), se asume
+   *   robo del token → se revocan TODAS las sesiones del usuario.
    */
   async refreshToken(refreshToken: string): Promise<TokenPair> {
+    const tokenHash = hashRefreshToken(refreshToken);
     const session = await prisma.session.findUnique({
-      where: { refreshToken },
+      where: { refreshToken: tokenHash },
       include: { user: true },
     });
 
     if (!session) {
+      await this._handleUnknownRefreshToken(tokenHash);
       throw AppError.unauthorized('Refresh token inválido');
     }
 
     if (session.expiresAt < new Date()) {
       // Clean up expired session
       await prisma.session.deleteMany({ where: { id: session.id } });
+      await invalidateSessionCache(session.id);
       throw AppError.unauthorized('Refresh token expirado');
     }
 
     if (!session.user.isActive || session.user.deletedAt) {
       await prisma.session.deleteMany({ where: { id: session.id } });
+      await invalidateSessionCache(session.id);
       throw AppError.unauthorized('Cuenta desactivada');
     }
 
-    // Rotate refresh token: delete old session, create new one
+    // Rotate refresh token (condicional al hash vigente → sin doble rotación)
     const newRefreshToken = randomUUID();
     const expiresAt = new Date(Date.now() + REFRESH_TOKEN_EXPIRY_MS);
 
-    await prisma.session.update({
-      where: { id: session.id },
+    const rotated = await prisma.session.updateMany({
+      where: { id: session.id, refreshToken: tokenHash },
       data: {
-        refreshToken: newRefreshToken,
+        refreshToken: hashRefreshToken(newRefreshToken),
         expiresAt,
         lastAccessAt: new Date(),
       },
     });
+    if (rotated.count !== 1) {
+      throw AppError.unauthorized('Refresh token inválido');
+    }
+
+    await rememberRotatedToken(tokenHash, session.userId, session.id);
 
     const accessToken = this.generateAccessToken(
       session.userId,
@@ -223,6 +312,47 @@ export class AuthService {
     );
 
     return { accessToken, refreshToken: newRefreshToken };
+  }
+
+  /**
+   * Token desconocido: si coincide con uno ya rotado → reutilización (posible robo).
+   * Dentro de la ventana de gracia (carrera legítima entre pestañas) solo se rechaza.
+   */
+  private async _handleUnknownRefreshToken(tokenHash: string): Promise<void> {
+    const rotated = await lookupRotatedToken(tokenHash);
+    if (!rotated) return;
+
+    const ageMs = Date.now() - rotated.rotatedAt;
+    if (ageMs < REUSE_GRACE_MS) {
+      logger.warn('auth: refresh token rotado reutilizado dentro de la ventana de gracia', {
+        userId: rotated.userId,
+        sessionId: rotated.sessionId,
+        ageMs,
+      });
+      return;
+    }
+
+    const { count } = await prisma.session.deleteMany({ where: { userId: rotated.userId } });
+    await invalidateUserSessionsCache(rotated.userId);
+    logger.warn('auth: REUTILIZACIÓN de refresh token detectada — sesiones revocadas', {
+      userId: rotated.userId,
+      sessionId: rotated.sessionId,
+      sessionsRevoked: count,
+    });
+    await writeAuditLog(
+      {
+        userId: rotated.userId,
+        action: 'LOGOUT',
+        entityType: 'User',
+        entityId: rotated.userId,
+        metadata: {
+          type: 'refresh_token_reuse_detected',
+          sessionId: rotated.sessionId,
+          sessionsRevoked: count,
+        },
+      },
+      { bestEffort: true },
+    );
   }
 
   /**
@@ -238,15 +368,15 @@ export class AuthService {
     }
 
     await prisma.session.delete({ where: { id: sessionId } });
+    // Post-commit: el access token de esta sesión deja de valer de inmediato
+    await invalidateSessionCache(sessionId);
 
-    await prisma.auditLog.create({
-      data: {
-        userId,
-        action: 'LOGOUT',
-        entityType: 'Session',
-        entityId: sessionId,
-      },
-    });
+    await writeAuditLog({
+      userId,
+      action: 'LOGOUT',
+      entityType: 'Session',
+      entityId: sessionId,
+    }, { bestEffort: true });
   }
 
   /**
@@ -259,19 +389,19 @@ export class AuthService {
     }
 
     await prisma.session.deleteMany({ where });
+    // Post-commit. Invalida todo el usuario (la sesión conservada se revalida contra DB).
+    await invalidateUserSessionsCache(userId);
 
-    await prisma.auditLog.create({
-      data: {
-        userId,
-        action: 'LOGOUT',
-        entityType: 'User',
-        entityId: userId,
-        metadata: {
-          type: 'logout_all_sessions',
-          exceptSessionId: exceptSessionId ?? null,
-        },
+    await writeAuditLog({
+      userId,
+      action: 'LOGOUT',
+      entityType: 'User',
+      entityId: userId,
+      metadata: {
+        type: 'logout_all_sessions',
+        exceptSessionId: exceptSessionId ?? null,
       },
-    });
+    }, { bestEffort: true });
   }
 
   /**
@@ -316,27 +446,33 @@ export class AuthService {
     const tokenHash = createHash('sha256').update(rawToken).digest('hex');
     const expiresAt = new Date(Date.now() + PASSWORD_RESET_EXPIRY_MS);
 
-    await authRepository.createPasswordResetToken({
-      userId: user.id,
-      tokenHash,
-      expiresAt,
+    // Token + AuditLog atómicos; el email sale DESPUÉS del commit (no se revierte)
+    await prisma.$transaction(async (tx) => {
+      await authRepository.createPasswordResetToken(
+        {
+          userId: user.id,
+          tokenHash,
+          expiresAt,
+        },
+        tx,
+      );
+
+      await writeAuditLog(
+        {
+          userId: user.id,
+          action: 'UPDATE',
+          entityType: 'PasswordResetToken',
+          entityId: user.id,
+          metadata: { type: 'password_reset_requested' },
+        },
+        { tx },
+      );
     });
 
     // Build reset URL and send email
     const resetUrl = `${env.FRONTEND_URL}/auth/reset-password?token=${rawToken}`;
     const { subject, html } = buildPasswordResetEmail(resetUrl);
     await sendEmail({ to: user.email, subject, html });
-
-    // Audit log
-    await prisma.auditLog.create({
-      data: {
-        userId: user.id,
-        action: 'UPDATE',
-        entityType: 'PasswordResetToken',
-        entityId: user.id,
-        metadata: { type: 'password_reset_requested' },
-      },
-    });
   }
 
   /**
@@ -353,7 +489,7 @@ export class AuthService {
     // Transacción atómica: prevenir race condition donde 2 requests
     // simultáneos consumen el mismo token y ambos cambian password.
     // El UPDATE filtra por usedAt=null y devuelve rowCount=0 si ya se consumió.
-    await prisma.$transaction(async (tx) => {
+    const resetUserId = await prisma.$transaction(async (tx) => {
       const resetToken = await tx.passwordResetToken.findUnique({ where: { tokenHash } });
 
       if (!resetToken) {
@@ -384,16 +520,18 @@ export class AuthService {
       // El atacante con JWT activo pierde acceso en el próximo refresh.
       await tx.session.deleteMany({ where: { userId: resetToken.userId } });
 
-      await tx.auditLog.create({
-        data: {
-          userId: resetToken.userId,
-          action: 'UPDATE',
-          entityType: 'User',
-          entityId: resetToken.userId,
-          metadata: { type: 'password_reset_completed', sessionsRevoked: true },
-        },
-      });
+      await writeAuditLog({
+        userId: resetToken.userId,
+        action: 'UPDATE',
+        entityType: 'User',
+        entityId: resetToken.userId,
+        metadata: { type: 'password_reset_completed', sessionsRevoked: true },
+      }, { tx });
+      return resetToken.userId;
     });
+
+    // Post-commit: los access tokens vigentes dejan de valer de inmediato
+    await invalidateUserSessionsCache(resetUserId);
   }
 
   /**
@@ -434,15 +572,42 @@ export class AuthService {
       if (currentSessionId) where.id = { not: currentSessionId };
       await tx.session.deleteMany({ where });
 
-      await tx.auditLog.create({
-        data: {
-          userId,
-          action: 'UPDATE',
-          entityType: 'User',
-          entityId: userId,
-          metadata: { type: 'password_changed', sessionsRevoked: true },
-        },
-      });
+      await writeAuditLog({
+        userId,
+        action: 'UPDATE',
+        entityType: 'User',
+        entityId: userId,
+        metadata: { type: 'password_changed', sessionsRevoked: true },
+      }, { tx });
+    });
+
+    // Post-commit (la sesión actual se revalida contra DB en el próximo request)
+    await invalidateUserSessionsCache(userId);
+  }
+
+  /**
+   * Establece contraseña por PRIMERA vez (cuentas OAuth sin passwordHash).
+   * No pide contraseña actual (no existe). Falla si ya hay una → usar changePassword.
+   */
+  async setPassword(userId: string, newPassword: string): Promise<void> {
+    this.validatePasswordComplexity(newPassword);
+
+    const user = await authRepository.findUserById(userId);
+    if (!user) throw AppError.notFound('Usuario no encontrado');
+    if (user.passwordHash) {
+      throw AppError.badRequest('La cuenta ya tiene contraseña. Usa "cambiar contraseña".');
+    }
+
+    const passwordHash = await this.hashPassword(newPassword);
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({ where: { id: userId }, data: { passwordHash } });
+      await writeAuditLog({
+        userId,
+        action: 'UPDATE',
+        entityType: 'User',
+        entityId: userId,
+        metadata: { type: 'password_set' },
+      }, { tx });
     });
   }
 
@@ -457,7 +622,14 @@ export class AuthService {
     const otpauthUrl = generateURI({ issuer: 'Delta Consult', label: user.email, secret });
     const qrDataUrl = await QRCode.toDataURL(otpauthUrl);
 
-    await prisma.user.update({ where: { id: userId }, data: { totpSecret: secret } });
+    // Secreto pendiente + AuditLog atómicos (nunca se audita el secreto)
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({ where: { id: userId }, data: { totpSecret: secret } });
+      await writeAuditLog(
+        { userId, action: 'UPDATE', entityType: 'User', entityId: userId, metadata: { type: 'totp_setup_started' } },
+        { tx },
+      );
+    });
 
     return { secret, otpauthUrl, qrDataUrl };
   }
@@ -477,7 +649,20 @@ export class AuthService {
     // Generar backup codes + activar TOTP en transacción atómica
     const backupCodes = await prisma.$transaction(async (tx) => {
       await tx.user.update({ where: { id: userId }, data: { totpEnabled: true } });
-      return this._generateBackupCodes(tx, userId);
+      const codes = await this._generateBackupCodes(tx, userId);
+      await writeAuditLog(
+        {
+          userId,
+          action: 'UPDATE',
+          entityType: 'User',
+          entityId: userId,
+          previousValues: { totpEnabled: false },
+          newValues: { totpEnabled: true },
+          metadata: { type: 'totp_enabled', backupCodesGenerated: codes.length },
+        },
+        { tx },
+      );
+      return codes;
     });
 
     return { backupCodes };
@@ -498,6 +683,18 @@ export class AuthService {
       await tx.user.update({ where: { id: userId }, data: { totpEnabled: false, totpSecret: null } });
       // Limpiar backup codes pendientes
       await tx.totpBackupCode.deleteMany({ where: { userId } });
+      await writeAuditLog(
+        {
+          userId,
+          action: 'UPDATE',
+          entityType: 'User',
+          entityId: userId,
+          previousValues: { totpEnabled: true },
+          newValues: { totpEnabled: false },
+          metadata: { type: 'totp_disabled' },
+        },
+        { tx },
+      );
     });
   }
 
@@ -518,7 +715,18 @@ export class AuthService {
 
     const backupCodes = await prisma.$transaction(async (tx) => {
       await tx.totpBackupCode.deleteMany({ where: { userId } });
-      return this._generateBackupCodes(tx, userId);
+      const codes = await this._generateBackupCodes(tx, userId);
+      await writeAuditLog(
+        {
+          userId,
+          action: 'UPDATE',
+          entityType: 'User',
+          entityId: userId,
+          metadata: { type: 'totp_backup_codes_regenerated', backupCodesGenerated: codes.length },
+        },
+        { tx },
+      );
+      return codes;
     });
     return { backupCodes };
   }
@@ -587,42 +795,58 @@ export class AuthService {
   // ── Invitation ────────────────────────────────────────────────────────────
 
   async inviteUser(dto: InviteUserInput, inviterId: string, ipAddress?: string): Promise<void> {
+    // Defensa en profundidad: solo un ADMIN activo puede invitar, y nunca a un rol superior al propio
+    const ROLE_RANK: Record<string, number> = { ADMIN: 5, GERENTE: 4, SUPERVISOR: 3, AUDITOR: 2, CONSULTOR: 1 };
+    const inviterUser = await prisma.user.findFirst({
+      where: { id: inviterId, deletedAt: null, isActive: true },
+      select: { role: true, fullName: true },
+    });
+    if (!inviterUser || inviterUser.role !== 'ADMIN') {
+      throw AppError.forbidden('No tienes permisos para invitar usuarios');
+    }
+    if ((ROLE_RANK[dto.role] ?? 99) > (ROLE_RANK[inviterUser.role] ?? 0)) {
+      throw AppError.forbidden('No puedes invitar a un usuario con un rol superior al tuyo');
+    }
+
     const existing = await prisma.user.findUnique({ where: { email: dto.email } });
     if (existing) throw AppError.conflict('Ya existe un usuario con ese correo electrónico');
-
-    const user = await prisma.user.create({
-      data: {
-        email: dto.email,
-        fullName: dto.fullName,
-        role: dto.role as never,
-        isActive: false,
-      },
-    });
 
     const rawToken = randomUUID();
     const tokenHash = createHash('sha256').update(rawToken).digest('hex');
     const expiresAt = new Date(Date.now() + INVITATION_EXPIRY_MS);
 
-    await prisma.invitationToken.create({
-      data: { userId: user.id, tokenHash, email: dto.email, expiresAt },
+    // Usuario pendiente + token + AuditLog atómicos; el email sale DESPUÉS del commit
+    await prisma.$transaction(async (tx) => {
+      const user = await tx.user.create({
+        data: {
+          email: dto.email,
+          fullName: dto.fullName,
+          role: dto.role as never,
+          isActive: false,
+        },
+      });
+
+      await tx.invitationToken.create({
+        data: { userId: user.id, tokenHash, email: dto.email, expiresAt },
+      });
+
+      await writeAuditLog(
+        {
+          userId: inviterId,
+          action: 'CREATE',
+          entityType: 'User',
+          entityId: user.id,
+          newValues: { type: 'invitation_sent', email: dto.email, role: dto.role },
+          ipAddress: ipAddress ?? null,
+        },
+        { tx },
+      );
     });
 
-    const inviter = await prisma.user.findUnique({ where: { id: inviterId }, select: { fullName: true } });
-    const inviterName = inviter?.fullName ?? 'Delta Consult';
+    const inviterName = inviterUser.fullName ?? 'Delta Consult';
     const inviteUrl = `${env.FRONTEND_URL}/auth/accept-invite?token=${rawToken}`;
     const { subject, html } = buildInvitationEmail(inviteUrl, inviterName, dto.fullName);
     await sendEmail({ to: dto.email, subject, html });
-
-    await prisma.auditLog.create({
-      data: {
-        userId: inviterId,
-        action: 'CREATE',
-        entityType: 'User',
-        entityId: user.id,
-        newValues: { type: 'invitation_sent', email: dto.email, role: dto.role },
-        ipAddress: ipAddress ?? null,
-      },
-    });
   }
 
   async acceptInvite(token: string, newPassword: string): Promise<void> {
@@ -637,24 +861,28 @@ export class AuthService {
 
     const passwordHash = await this.hashPassword(newPassword);
 
-    await prisma.user.update({
-      where: { id: invitation.userId },
-      data: { passwordHash, isActive: true, emailVerified: new Date() },
-    });
+    // Activación + consumo del token + AuditLog atómicos
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: invitation.userId },
+        data: { passwordHash, isActive: true, emailVerified: new Date() },
+      });
 
-    await prisma.invitationToken.update({
-      where: { id: invitation.id },
-      data: { usedAt: new Date() },
-    });
+      await tx.invitationToken.update({
+        where: { id: invitation.id },
+        data: { usedAt: new Date() },
+      });
 
-    await prisma.auditLog.create({
-      data: {
-        userId: invitation.userId,
-        action: 'UPDATE',
-        entityType: 'User',
-        entityId: invitation.userId,
-        metadata: { type: 'invitation_accepted' },
-      },
+      await writeAuditLog(
+        {
+          userId: invitation.userId,
+          action: 'UPDATE',
+          entityType: 'User',
+          entityId: invitation.userId,
+          metadata: { type: 'invitation_accepted' },
+        },
+        { tx },
+      );
     });
   }
 
@@ -682,24 +910,28 @@ export class AuthService {
     const tokenHash = createHash('sha256').update(rawToken).digest('hex');
     const expiresAt = new Date(Date.now() + EMAIL_VERIFICATION_EXPIRY_MS);
 
-    await prisma.user.update({
-      where: { id: userId },
-      data: { emailVerificationTokenHash: tokenHash, emailVerificationExpiresAt: expiresAt },
+    // Token + AuditLog atómicos; el email sale DESPUÉS del commit
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: userId },
+        data: { emailVerificationTokenHash: tokenHash, emailVerificationExpiresAt: expiresAt },
+      });
+
+      await writeAuditLog(
+        {
+          userId,
+          action: 'UPDATE',
+          entityType: 'User',
+          entityId: userId,
+          metadata: { type: 'email_verification_sent' },
+        },
+        { tx },
+      );
     });
 
     const verifyUrl = `${env.FRONTEND_URL}/auth/verify-email?token=${rawToken}`;
     const { subject, html } = buildEmailVerificationEmail(verifyUrl, user.fullName);
     await sendEmail({ to: user.email, subject, html });
-
-    await prisma.auditLog.create({
-      data: {
-        userId,
-        action: 'UPDATE',
-        entityType: 'User',
-        entityId: userId,
-        metadata: { type: 'email_verification_sent' },
-      },
-    });
   }
 
   async verifyEmail(token: string): Promise<void> {
@@ -715,23 +947,26 @@ export class AuthService {
       throw AppError.badRequest('El enlace de verificación ha expirado. Solicita uno nuevo');
     }
 
-    await prisma.user.update({
-      where: { id: user.id },
-      data: {
-        emailVerified: new Date(),
-        emailVerificationTokenHash: null,
-        emailVerificationExpiresAt: null,
-      },
-    });
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: user.id },
+        data: {
+          emailVerified: new Date(),
+          emailVerificationTokenHash: null,
+          emailVerificationExpiresAt: null,
+        },
+      });
 
-    await prisma.auditLog.create({
-      data: {
-        userId: user.id,
-        action: 'UPDATE',
-        entityType: 'User',
-        entityId: user.id,
-        metadata: { type: 'email_verified' },
-      },
+      await writeAuditLog(
+        {
+          userId: user.id,
+          action: 'UPDATE',
+          entityType: 'User',
+          entityId: user.id,
+          metadata: { type: 'email_verified' },
+        },
+        { tx },
+      );
     });
   }
 
@@ -759,7 +994,8 @@ export class AuthService {
     const session = await prisma.session.create({
       data: {
         userId,
-        refreshToken,
+        // Solo el hash: un dump de la BD no expone refresh tokens utilizables
+        refreshToken: hashRefreshToken(refreshToken),
         deviceInfo: sessionInfo.deviceInfo ?? null,
         browserInfo: sessionInfo.browserInfo ?? null,
         ipAddress: sessionInfo.ipAddress ?? null,

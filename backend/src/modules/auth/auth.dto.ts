@@ -64,11 +64,17 @@ export const VerifyEmailDto = z.object({
   token: z.string().min(1, 'El token es requerido'),
 });
 
+// Establecer contraseña por primera vez (cuentas OAuth, sin contraseña actual)
+export const SetPasswordDto = z.object({
+  newPassword: strongPassword,
+});
+
 export type LoginInput = z.infer<typeof LoginDto>;
 export type RefreshTokenInput = z.infer<typeof RefreshTokenDto>;
 export type ResetPasswordRequestInput = z.infer<typeof ResetPasswordRequestDto>;
 export type ResetPasswordInput = z.infer<typeof ResetPasswordDto>;
 export type ChangePasswordInput = z.infer<typeof ChangePasswordDto>;
+export type SetPasswordInput = z.infer<typeof SetPasswordDto>;
 export type TotpVerifyInput = z.infer<typeof TotpVerifyDto>;
 export type InviteUserInput = z.infer<typeof InviteUserDto>;
 export type AcceptInviteInput = z.infer<typeof AcceptInviteDto>;

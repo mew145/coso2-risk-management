@@ -1,4 +1,8 @@
 import { prisma } from '../../config/prisma.js';
+import type { Prisma } from '../../generated/prisma/client.js';
+
+/** Cliente Prisma o transacción del llamador (atomicidad mutación+AuditLog). */
+type Db = Prisma.TransactionClient;
 
 export class AuthRepository {
   async findUserByEmail(email: string) {
@@ -43,8 +47,8 @@ export class AuthRepository {
     userId: string;
     tokenHash: string;
     expiresAt: Date;
-  }) {
-    return prisma.passwordResetToken.create({ data });
+  }, db: Db = prisma) {
+    return db.passwordResetToken.create({ data });
   }
 
   async findPasswordResetTokenByHash(tokenHash: string) {

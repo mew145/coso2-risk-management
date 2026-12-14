@@ -3,7 +3,7 @@ import {
   COLORS, PAGE, drawCoverHero, drawCoverInfoGrid, drawCoverFooter, drawKpiTile, drawHorizontalBar,
   drawHeaderStrip, drawFooter, sectionTitle, subsectionTitle, drawDonutChart, drawPill,
   drawTableHeader, drawTableRow, drawCallout, drawWatermark, ensureSpace, newSectionPage,
-  formatDate, linguisticColors,
+  formatDate, linguisticColors, drawMarcoNormativo,
 } from './pdf-styles.js';
 
 const LEVEL_COLOR: Record<string, string> = {
@@ -111,6 +111,10 @@ export async function renderExecutiveSummaryPdf(input: ExecutiveSummaryInput): P
     newSectionPage(doc, headerTitle);
     renderRecommendations(doc, input);
   }
+
+  // Marco normativo (anexo cierre)
+  newSectionPage(doc, headerTitle);
+  drawMarcoNormativo(doc);
 
   attachFooter(doc, input);
   doc.end();

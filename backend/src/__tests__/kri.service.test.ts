@@ -30,3 +30,18 @@ describe('computeKRIStatus', () => {
     expect(computeKRIStatus(2.51, 1.5, 2.5)).toBe(KRIStatus.RED);
   });
 });
+
+describe('HistoryQueryDto (filtro por rango de fechas)', () => {
+  it('acepta from/to válidos y aplica limit por defecto', async () => {
+    const { HistoryQueryDto } = await import('../modules/kri/kri.dto.js');
+    const r = HistoryQueryDto.safeParse({ from: '2026-01-01', to: '2026-02-01' });
+    expect(r.success).toBe(true);
+    expect(r.data?.limit).toBe(100);
+  });
+  it('rechaza from > to con mensaje en español', async () => {
+    const { HistoryQueryDto } = await import('../modules/kri/kri.dto.js');
+    const r = HistoryQueryDto.safeParse({ from: '2026-03-01', to: '2026-02-01' });
+    expect(r.success).toBe(false);
+    expect(r.error?.issues[0]?.message).toMatch(/desde/);
+  });
+});

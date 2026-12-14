@@ -27,6 +27,7 @@ expertAdminRouter.get('/output-mfs/component/:componentId', (req, res, next) => 
 expertAdminRouter.put('/output-mfs/component', validate(UpsertOutputMFDto), (req, res, next) => ctrl.upsertOutputMF(req, res, next));
 
 // Fuzzy Rules
+expertAdminRouter.get('/rules/generic', (req, res, next) => ctrl.getGenericRules(req, res, next));
 expertAdminRouter.get('/rules/component/:componentId', (req, res, next) => ctrl.getRulesByComponent(req, res, next));
 expertAdminRouter.post('/rules', validate(CreateRuleDto), (req, res, next) => ctrl.createRule(req, res, next));
 expertAdminRouter.put('/rules/:id', validate(UpdateRuleDto), (req, res, next) => ctrl.updateRule(req, res, next));
@@ -37,6 +38,7 @@ expertAdminRouter.get('/config/component/:componentId', (req, res, next) => ctrl
 expertAdminRouter.put('/config', validate(UpsertEngineConfigDto), (req, res, next) => ctrl.upsertEngineConfig(req, res, next));
 
 // Recommendation Rules
+expertAdminRouter.get('/production-rules', (req, res) => ctrl.getProductionRules(req, res));
 expertAdminRouter.get('/rec-rules', (req, res, next) => ctrl.getAllRecommendationRules(req, res, next));
 expertAdminRouter.post('/rec-rules', validate(CreateRecommendationRuleDto), (req, res, next) => ctrl.createRecommendationRule(req, res, next));
 expertAdminRouter.put('/rec-rules/:id', validate(UpdateRecommendationRuleDto), (req, res, next) => ctrl.updateRecommendationRule(req, res, next));

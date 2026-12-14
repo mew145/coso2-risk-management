@@ -1,12 +1,17 @@
 import { prisma } from '../../config/prisma.js';
-import type { ProjectStatus } from '../../generated/prisma/client.js';
+import type { ProjectStatus, ReportStage, Prisma } from '../../generated/prisma/client.js';
 import { buildCursorArgs, buildPaginatedResult } from '../../shared/utils/pagination.js';
 
 export interface ProjectFilters {
   search?: string;
   status?: ProjectStatus;
   clientId?: string;
+  /** Tenancy: null = sin filtro (roles globales); array = solo esos proyectos. */
+  allowedProjectIds?: string[] | null;
 }
+
+/** Cliente Prisma o cliente de transacción (atomicidad mutación + AuditLog). */
+type Db = Prisma.TransactionClient;
 
 const projectSelect = {
   id: true,
@@ -18,14 +23,23 @@ const projectSelect = {
   status: true,
   managerId: true,
   supervisorId: true,
+  strengths: true,
+  paragraphEmphasis: true,
+  entityProfile: true,
+  reportStage: true,
+  fechaCorte: true,
+  origenOrden: true,
+  categoriasObjetivos: true,
+  informesResponsabilidad: true,
+  fechaEmisionInforme: true,
   createdAt: true,
   updatedAt: true,
 } as const;
 
 export class ProjectRepository {
   async findById(id: string) {
-    return prisma.auditProject.findUnique({
-      where: { id },
+    return prisma.auditProject.findFirst({
+      where: { id, deletedAt: null },
       select: {
         ...projectSelect,
         client: { select: { id: true, businessName: true } },
@@ -54,6 +68,10 @@ export class ProjectRepository {
       where.clientId = filters.clientId;
     }
 
+    if (filters.allowedProjectIds) {
+      where.id = { in: filters.allowedProjectIds };
+    }
+
     const cursorArgs = buildCursorArgs({ cursor, limit });
 
     const [items, totalCount] = await Promise.all([
@@ -80,10 +98,14 @@ export class ProjectRepository {
     managerId: string;
     supervisorId: string;
     auditorIds?: string[];
-  }) {
+    fechaCorte?: Date | null;
+    origenOrden?: string | null;
+    categoriasObjetivos?: string[];
+    informesResponsabilidad?: string[];
+  }, db: Db = prisma) {
     const { auditorIds = [], ...projectData } = data;
 
-    return prisma.auditProject.create({
+    return db.auditProject.create({
       data: {
         ...projectData,
         auditors: auditorIds.length > 0
@@ -105,10 +127,17 @@ export class ProjectRepository {
     scope: string | null;
     managerId: string;
     supervisorId: string;
-  }>) {
-    return prisma.auditProject.update({
+    strengths: string[];
+    paragraphEmphasis: string | null;
+    entityProfile: Prisma.InputJsonValue | null;
+    fechaCorte: Date | null;
+    origenOrden: string | null;
+    categoriasObjetivos: string[];
+    informesResponsabilidad: string[];
+  }>, db: Db = prisma) {
+    return db.auditProject.update({
       where: { id },
-      data,
+      data: data as Prisma.AuditProjectUpdateInput,
       select: {
         ...projectSelect,
         client: { select: { id: true, businessName: true } },
@@ -117,16 +146,44 @@ export class ProjectRepository {
     });
   }
 
-  async softDelete(id: string) {
-    return prisma.auditProject.update({
+  /**
+   * Actualiza la etapa del informe. Si se indica `fromStage`, la escritura es
+   * condicional (compare-and-set) y retorna `null` si otro proceso la cambió antes.
+   */
+  async updateReportStage(
+    id: string,
+    stage: ReportStage,
+    fromStage?: ReportStage,
+    db: Db = prisma,
+    extra: { fechaEmisionInforme?: Date } = {},
+  ) {
+    const data = { reportStage: stage, ...extra };
+    if (fromStage === undefined) {
+      return db.auditProject.update({
+        where: { id },
+        data,
+        select: projectSelect,
+      });
+    }
+    const res = await db.auditProject.updateMany({
+      where: { id, reportStage: fromStage, deletedAt: null },
+      data,
+    });
+    if (res.count === 0) return null;
+    return db.auditProject.findUnique({ where: { id }, select: projectSelect });
+  }
+
+  async softDelete(id: string, db: Db = prisma) {
+    return db.auditProject.update({
       where: { id },
       data: { deletedAt: new Date() },
       select: projectSelect,
     });
   }
 
-  async updateTeam(id: string, managerId: string, supervisorId: string, auditorIds: string[]) {
-    return prisma.$transaction(async (tx) => {
+  /** Reemplaza el equipo. Debe ejecutarse dentro de una transacción (deleteMany + update). */
+  async updateTeam(id: string, managerId: string, supervisorId: string, auditorIds: string[], db?: Db) {
+    const run = async (tx: Db) => {
       await tx.projectAuditor.deleteMany({ where: { projectId: id } });
 
       return tx.auditProject.update({
@@ -144,14 +201,41 @@ export class ProjectRepository {
           auditors: { select: { auditorId: true } },
         },
       });
-    });
+    };
+    return db ? run(db) : prisma.$transaction(run);
   }
 
-  async updateStatus(id: string, status: ProjectStatus) {
-    return prisma.auditProject.update({
-      where: { id },
+  /** Igual que updateReportStage: compare-and-set sobre `status` si se indica `fromStatus`. */
+  async updateStatus(id: string, status: ProjectStatus, fromStatus?: ProjectStatus, db: Db = prisma) {
+    if (fromStatus === undefined) {
+      return db.auditProject.update({
+        where: { id },
+        data: { status },
+        select: projectSelect,
+      });
+    }
+    const res = await db.auditProject.updateMany({
+      where: { id, status: fromStatus, deletedAt: null },
       data: { status },
-      select: projectSelect,
+    });
+    if (res.count === 0) return null;
+    return db.auditProject.findUnique({ where: { id }, select: projectSelect });
+  }
+
+  /** Instancias vigentes del proyecto con su diagnóstico actual (no reemplazado). */
+  async findInstancesForGating(projectId: string) {
+    return prisma.questionnaireInstance.findMany({
+      where: { projectId, deletedAt: null },
+      select: {
+        id: true,
+        status: true,
+        template: { select: { formCode: true } },
+        diagnoses: {
+          where: { supersededAt: null },
+          select: { id: true },
+          take: 1,
+        },
+      },
     });
   }
 

@@ -3,7 +3,7 @@ import { authenticate } from '../../middleware/auth.middleware.js';
 import { requireRole } from '../../middleware/rbac.middleware.js';
 import { validate, validateQuery } from '../../middleware/validation.middleware.js';
 import { idempotency } from '../../middleware/idempotency.middleware.js';
-import { CreateProjectDto, UpdateProjectDto, ChangeStatusDto, AssignTeamDto, ProjectQueryDto } from './project.dto.js';
+import { CreateProjectDto, UpdateProjectDto, ChangeStatusDto, ChangeReportStageDto, AssignTeamDto, ProjectQueryDto } from './project.dto.js';
 import { projectController } from './project.controller.js';
 
 export const projectRouter: Router = Router();
@@ -12,7 +12,7 @@ projectRouter.use(authenticate);
 
 projectRouter.get(
   '/',
-  requireRole('ADMIN', 'GERENTE', 'SUPERVISOR', 'AUDITOR'),
+  requireRole('ADMIN', 'GERENTE', 'SUPERVISOR', 'AUDITOR', 'CONSULTOR'),
   validateQuery(ProjectQueryDto),
   (req, res, next) => projectController.findAll(req, res, next),
 );
@@ -27,7 +27,7 @@ projectRouter.post(
 
 projectRouter.get(
   '/:id',
-  requireRole('ADMIN', 'GERENTE', 'SUPERVISOR', 'AUDITOR'),
+  requireRole('ADMIN', 'GERENTE', 'SUPERVISOR', 'AUDITOR', 'CONSULTOR'),
   (req, res, next) => projectController.findById(req, res, next),
 );
 
@@ -45,9 +45,16 @@ projectRouter.patch(
   (req, res, next) => projectController.changeStatus(req, res, next),
 );
 
+projectRouter.patch(
+  '/:id/report-stage',
+  requireRole('ADMIN', 'GERENTE', 'SUPERVISOR'),
+  validate(ChangeReportStageDto),
+  (req, res, next) => projectController.changeReportStage(req, res, next),
+);
+
 projectRouter.get(
   '/:id/team',
-  requireRole('ADMIN', 'GERENTE', 'SUPERVISOR', 'AUDITOR'),
+  requireRole('ADMIN', 'GERENTE', 'SUPERVISOR', 'AUDITOR', 'CONSULTOR'),
   (req, res, next) => projectController.getTeam(req, res, next),
 );
 

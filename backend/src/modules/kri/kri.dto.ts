@@ -11,6 +11,8 @@ export const CreateKRIDto = z
     description: z.string().max(1000).optional(),
     formula: z.string().min(1, 'La fórmula es requerida').max(500),
     unit: z.string().max(50).optional(),
+    // Ciclo COSO — KRI puede monitorear un riesgo concreto (opcional)
+    riskId: z.string().uuid().optional(),
     frequency: KRIFrequencyEnum.optional(),
     greenMax: z.coerce.number(),
     yellowMax: z.coerce.number(),
@@ -27,6 +29,7 @@ export const UpdateKRIDto = z
     formula: z.string().min(1).max(500).optional(),
     unit: z.string().max(50).nullable().optional(),
     componentId: z.string().uuid().optional(),
+    riskId: z.string().uuid().nullable().optional(),
     frequency: KRIFrequencyEnum.optional(),
     greenMax: z.coerce.number().optional(),
     yellowMax: z.coerce.number().optional(),
@@ -53,11 +56,16 @@ export const RecordMeasurementDto = z.object({
   calculatedAt: z.coerce.date().optional(),
 });
 
-export const HistoryQueryDto = z.object({
-  from: z.coerce.date().optional(),
-  to: z.coerce.date().optional(),
-  limit: z.coerce.number().int().min(1).max(500).default(100),
-});
+export const HistoryQueryDto = z
+  .object({
+    from: z.coerce.date({ error: 'Fecha "desde" inválida' }).optional(),
+    to: z.coerce.date({ error: 'Fecha "hasta" inválida' }).optional(),
+    limit: z.coerce.number().int().min(1).max(500, 'El límite máximo es 500').default(100),
+  })
+  .refine((q) => !q.from || !q.to || q.from <= q.to, {
+    message: 'La fecha "desde" debe ser anterior o igual a "hasta"',
+    path: ['from'],
+  });
 
 export type CreateKRIInput = z.infer<typeof CreateKRIDto>;
 export type UpdateKRIInput = z.infer<typeof UpdateKRIDto>;

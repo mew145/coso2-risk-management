@@ -6,10 +6,11 @@ import type {
   CreateProjectInput,
   UpdateProjectInput,
   ChangeStatusInput,
+  ChangeReportStageInput,
   AssignTeamInput,
   ProjectQueryInput,
 } from './project.dto.js';
-import type { ProjectStatus } from '../../generated/prisma/client.js';
+import type { ProjectStatus, ReportStage } from '../../generated/prisma/client.js';
 
 function getUser(req: Request): JwtPayload {
   return req.user as unknown as JwtPayload;
@@ -24,7 +25,8 @@ export class ProjectController {
         ...(query.status && { status: query.status }),
         ...(query.clientId && { clientId: query.clientId }),
       };
-      const result = await projectService.findProjects(filters, query.cursor, query.limit);
+      const { userId, role } = getUser(req);
+      const result = await projectService.findProjects(filters, query.cursor, query.limit, userId, role);
       res.json(successResponse(result, 'Proyectos obtenidos exitosamente'));
     } catch (err) {
       next(err);
@@ -70,11 +72,24 @@ export class ProjectController {
   async changeStatus(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const { status } = req.body as ChangeStatusInput;
-      const { userId } = getUser(req);
+      const { userId, role } = getUser(req);
       const id = req.params.id as string;
       const ipAddress = Array.isArray(req.ip) ? req.ip[0] : req.ip;
-      const project = await projectService.changeProjectStatus(id, status as ProjectStatus, userId, ipAddress);
+      const project = await projectService.changeProjectStatus(id, status as ProjectStatus, userId, ipAddress, role);
       res.json(successResponse(project, 'Estado del proyecto actualizado exitosamente'));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async changeReportStage(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { stage, comment } = req.body as ChangeReportStageInput;
+      const { userId, role } = getUser(req);
+      const id = req.params.id as string;
+      const ipAddress = Array.isArray(req.ip) ? req.ip[0] : req.ip;
+      const project = await projectService.changeReportStage(id, stage as ReportStage, userId, ipAddress, comment, role);
+      res.json(successResponse(project, 'Etapa del informe actualizada exitosamente'));
     } catch (err) {
       next(err);
     }

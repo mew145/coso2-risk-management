@@ -5,6 +5,7 @@ import { riskService } from './risk.service.js';
 import type {
   CreateRiskInput,
   UpdateRiskInput,
+  RebaselineInherentInput,
   RiskQueryInput,
   CreateMitigationPlanInput,
   UpdateMitigationPlanInput,
@@ -27,10 +28,11 @@ export class RiskController {
         projectId: q.projectId,
         componentId: q.componentId,
         riskLevel: q.riskLevel,
+        nature: q.nature,
         status: q.status,
         cursor: q.cursor,
         limit: q.limit,
-      });
+      }, getUser(req).userId, getUser(req).role);
       res.json(successResponse(result, 'Riesgos obtenidos exitosamente'));
     } catch (err) {
       next(err);
@@ -40,8 +42,8 @@ export class RiskController {
   async create(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const dto = req.body as CreateRiskInput;
-      const { userId } = getUser(req);
-      const risk = await riskService.createRisk(dto, userId, getIp(req));
+      const { userId, role } = getUser(req);
+      const risk = await riskService.createRisk(dto, userId, getIp(req), role);
       res.status(201).json(successResponse(risk, 'Riesgo creado exitosamente'));
     } catch (err) {
       next(err);
@@ -79,15 +81,46 @@ export class RiskController {
     }
   }
 
+  // COSO ERM — actualizar línea base inherente a demanda
+  async rebaselineInherent(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const dto = req.body as RebaselineInherentInput;
+      const { userId } = getUser(req);
+      const risk = await riskService.rebaselineInherent(req.params.id as string, dto, userId, getIp(req));
+      res.json(successResponse(risk, 'Línea base inherente actualizada exitosamente'));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  // COSO ERM — exposición por-riesgo (inherente/residual vs tolerancia)
+  async exposure(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { userId, role } = getUser(req);
+      const result = await riskService.getExposure(req.params.id as string, userId, role);
+      res.json(successResponse(result, 'Exposición del riesgo obtenida exitosamente'));
+    } catch (err) {
+      next(err);
+    }
+  }
+
   async matrix(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const projectId = req.query.projectId as string | undefined;
-      if (!projectId) {
-        res.status(400).json(successResponse(null, 'projectId es requerido'));
-        return;
-      }
-      const matrix = await riskService.getProjectMatrix(projectId);
+      // projectId opcional: sin él → matriz agregada de todos los proyectos
+      const projectId = (req.query.projectId as string | undefined) || undefined;
+      const { userId, role } = getUser(req);
+      const matrix = await riskService.getProjectMatrix(projectId, userId, role);
       res.json(successResponse(matrix, 'Matriz de riesgos obtenida exitosamente'));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async suggestFromDeficiency(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { userId, role } = getUser(req);
+      const result = await riskService.suggestRiskFromDeficiency(req.params.deficiencyId as string, userId, role);
+      res.json(successResponse(result, 'Sugerencia de riesgo generada'));
     } catch (err) {
       next(err);
     }

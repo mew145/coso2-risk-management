@@ -3,10 +3,11 @@ import { generateSecret, generateSync } from 'otplib';
 
 vi.mock('../config/prisma.js', () => {
   const prismaMock: Record<string, unknown> = {
-    user: { findUnique: vi.fn(), update: vi.fn(), create: vi.fn() },
+    user: { findUnique: vi.fn(), findFirst: vi.fn(), update: vi.fn(), create: vi.fn() },
     invitationToken: { create: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
     totpBackupCode: { createMany: vi.fn(), deleteMany: vi.fn(), findMany: vi.fn(), update: vi.fn(), count: vi.fn() },
-    auditLog: { create: vi.fn() },
+    auditLog: { create: vi.fn(), findFirst: vi.fn().mockResolvedValue(null) },
+    $executeRaw: vi.fn(),
     $transaction: vi.fn((cb: (tx: unknown) => Promise<unknown>) => cb(prismaMock)),
   };
   return { prisma: prismaMock };
@@ -172,6 +173,31 @@ describe('AuthService — Invitation', () => {
   });
 
   describe('inviteUser', () => {
+    beforeEach(() => {
+      // Invitador ADMIN activo por defecto (defensa en profundidad del servicio)
+      vi.mocked(prisma.user.findFirst).mockResolvedValue({ role: 'ADMIN' } as never);
+    });
+
+    it('rechaza si el invitador no es ADMIN (escalada de privilegios)', async () => {
+      vi.mocked(prisma.user.findFirst).mockResolvedValueOnce({ role: 'CONSULTOR' } as never);
+      vi.mocked(prisma.user.create).mockClear();
+
+      await expect(
+        authService.inviteUser({ email: 'x@delta.bo', fullName: 'Hacker', role: 'ADMIN' }, 'consultor-1'),
+      ).rejects.toThrow('No tienes permisos para invitar usuarios');
+      expect(prisma.user.create).not.toHaveBeenCalled();
+    });
+
+    it('rechaza si el invitador no existe o está inactivo', async () => {
+      vi.mocked(prisma.user.findFirst).mockResolvedValueOnce(null);
+      vi.mocked(prisma.user.create).mockClear();
+
+      await expect(
+        authService.inviteUser({ email: 'x@delta.bo', fullName: 'Nadie', role: 'AUDITOR' }, 'ghost'),
+      ).rejects.toThrow('No tienes permisos');
+      expect(prisma.user.create).not.toHaveBeenCalled();
+    });
+
     it('creates pending user, invitation token, and sends email', async () => {
       vi.mocked(prisma.user.findUnique).mockResolvedValueOnce(null); // email check
       vi.mocked(prisma.user.create).mockResolvedValue({ id: 'new-user-id', fullName: 'Juan Pérez' } as never);

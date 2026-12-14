@@ -13,6 +13,7 @@ import type {
   UpdateProfileInput,
   UpdateRoleInput,
   UserQueryInput,
+  AssignableUsersQueryInput,
 } from './user.dto.js';
 
 function getUser(req: Request): JwtPayload {
@@ -34,6 +35,19 @@ export class UserController {
 
       const result = await userService.findAll(filters, query.cursor, query.limit);
       res.json(successResponse(result, 'Usuarios obtenidos exitosamente'));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * GET /users/assignable — Usuarios activos asignables (ADMIN, GERENTE, SUPERVISOR)
+   */
+  async findAssignable(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const query = req.query as unknown as AssignableUsersQueryInput;
+      const users = await userService.findAssignable(query.role);
+      res.json(successResponse(users, 'Usuarios asignables obtenidos exitosamente'));
     } catch (err) {
       next(err);
     }

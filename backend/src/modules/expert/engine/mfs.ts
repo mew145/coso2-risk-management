@@ -12,8 +12,9 @@ export function triangularMF(x: number, params: number[]): number {
 
 export function trapezoidalMF(x: number, params: number[]): number {
   const [a, b, c, d] = params;
-  if (x <= a! || x >= d!) return 0;
+  // Meseta primero: hombros (a=b=0 ó c=d=1) deben valer 1 en el extremo del universo
   if (x >= b! && x <= c!) return 1;
+  if (x <= a! || x >= d!) return 0;
   if (x > a! && x < b!) return b === a ? 1 : (x - a!) / (b! - a!);
   return d === c ? 1 : (d! - x) / (d! - c!);
 }
@@ -47,19 +48,4 @@ export function applyMF(type: string, x: number, params: number[]): number {
     case 'singleton': return singletonMF(x, params);
     default: return triangularMF(x, params);
   }
-}
-
-// Standard COSO MFs (hardcoded defaults, overridable via DB)
-export const STANDARD_MF_PARAMS: Record<string, number[]> = {
-  Deficiente: [0, 0, 0.5],
-  Aceptable: [0.3, 0.5, 0.7],
-  Satisfactorio: [0.5, 1, 1],
-};
-
-export function standardMemberships(score: number): Record<string, number> {
-  return {
-    Deficiente: triangularMF(score, STANDARD_MF_PARAMS['Deficiente']!),
-    Aceptable: triangularMF(score, STANDARD_MF_PARAMS['Aceptable']!),
-    Satisfactorio: triangularMF(score, STANDARD_MF_PARAMS['Satisfactorio']!),
-  };
 }
