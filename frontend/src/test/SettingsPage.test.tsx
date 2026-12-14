@@ -1,4 +1,5 @@
 import { render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // ── Mocks ──
@@ -51,7 +52,11 @@ describe('<SettingsPage /> — tab Seguridad (bug OAuth)', () => {
 
   it('cuenta solo-OAuth (hasPassword=false) muestra "Establecer contraseña"', async () => {
     mockGet.mockResolvedValue(meResponse(false, ['google']) as never);
-    render(<SettingsPage />);
+    render(
+      <MemoryRouter>
+        <SettingsPage />
+      </MemoryRouter>,
+    );
 
     // "Establecer contraseña" aparece en el encabezado y en el botón
     expect((await screen.findAllByText('Establecer contraseña')).length).toBeGreaterThan(0);
@@ -63,7 +68,11 @@ describe('<SettingsPage /> — tab Seguridad (bug OAuth)', () => {
 
   it('cuenta con contraseña (hasPassword=true) muestra "Cambiar contraseña"', async () => {
     mockGet.mockResolvedValue(meResponse(true) as never);
-    render(<SettingsPage />);
+    render(
+      <MemoryRouter>
+        <SettingsPage />
+      </MemoryRouter>,
+    );
 
     expect(await screen.findByText('Cambiar contraseña')).toBeInTheDocument();
     expect(screen.queryByText('Establecer contraseña')).not.toBeInTheDocument();
@@ -71,7 +80,11 @@ describe('<SettingsPage /> — tab Seguridad (bug OAuth)', () => {
 
   it('consulta /users/me al montar la pestaña de seguridad', async () => {
     mockGet.mockResolvedValue(meResponse(true) as never);
-    render(<SettingsPage />);
+    render(
+      <MemoryRouter>
+        <SettingsPage />
+      </MemoryRouter>,
+    );
     await waitFor(() => expect(mockGet).toHaveBeenCalledWith('/users/me'));
   });
 });

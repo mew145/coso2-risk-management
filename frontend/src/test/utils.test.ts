@@ -22,9 +22,9 @@ describe('resolveAvatarUrl', () => {
     expect(resolveAvatarUrl(url)).toBe(url);
   });
 
-  it('prefija backend origin cuando es path relativo', () => {
+  it('path relativo: mismo origen (proxy de Vite / nginx) cuando no hay VITE_API_URL', () => {
     const result = resolveAvatarUrl('/uploads/avatars/abc.jpg');
-    expect(result).toMatch(/^http.*\/uploads\/avatars\/abc\.jpg$/);
+    expect(result).toMatch(/^(https?:\/\/[^/]+)?\/uploads\/avatars\/abc\.jpg$/);
   });
 
   it('no incluye /api/v1 en el resultado', () => {
