@@ -1,0 +1,15 @@
+# Override SOLO para E2E (Playwright) — NUNCA combinar con docker-compose.prod.yml.
+#   docker compose -f docker-compose.yml -f docker-compose.e2e.yml up -d --wait
+#
+# Desactiva los rate limiters (ver backend/src/app.ts y rateLimiter.middleware.ts) para
+# que las suites sean deterministas. Exportar también DISABLE_RATE_LIMIT=true al correr
+# Playwright para que se salte el test de rate limit (e2e/tests/04-rbac-idor.spec.ts).
+#
+# Datos: el backend ya NO corre el seed al arrancar. En una DB vacía (CI) levantar con
+#   SEED_ON_START=true docker compose -f docker-compose.yml -f docker-compose.e2e.yml up -d --wait
+# (DESTRUCTIVO: borra datos de negocio existentes; no usar sobre una DB con datos reales).
+
+services:
+  backend:
+    environment:
+      DISABLE_RATE_LIMIT: "true"

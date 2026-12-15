@@ -4,7 +4,7 @@ services:
     container_name: coso2-postgres
     restart: unless-stopped
     ports:
-      - "5432:5432"
+      - "5433:5432"
     environment:
       POSTGRES_USER: ${DB_USER:-coso2_user}
       POSTGRES_PASSWORD: ${DB_PASSWORD:-coso2_pass}
@@ -14,7 +14,7 @@ services:
     networks:
       - coso2-network
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-coso2_user}"]
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-coso2_user} -d ${DB_NAME:-coso2_db}"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -39,28 +39,74 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
+      target: dev   # hot reload (tsx watch). Producción: target prod en docker-compose.prod.yml
     container_name: coso2-backend
     restart: unless-stopped
     ports:
       - "3000:3000"
+    # backend/.env ya NO se copia a la imagen (.dockerignore). Las variables que no estén en
+    # `environment` (SMTP_*, BACKUP_*, SENTRY_*, …) llegan por env_file. `environment` tiene prioridad.
+    env_file:
+      - path: ./backend/.env
+        required: false
     environment:
       NODE_ENV: development
       PORT: 3000
+      # Seed destructivo al arrancar (borra datos de negocio y recarga demo).
+      # Default "false". Poner "true" solo para resetear un entorno local; nunca corre con NODE_ENV=production.
+      # (DISABLE_RATE_LIMIT para E2E vive en docker-compose.e2e.yml, no aquí.)
+      SEED_ON_START: ${SEED_ON_START:-false}
       DATABASE_URL: postgresql://${DB_USER:-coso2_user}:${DB_PASSWORD:-coso2_pass}@postgres:5432/${DB_NAME:-coso2_db}
       REDIS_URL: redis://redis:6379
-      JWT_SECRET: ${JWT_SECRET:-dev_jwt_secret_change_in_production}
-      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-dev_refresh_secret_change_in_production}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?JWT_REFRESH_SECRET must be set in .env}
       FRONTEND_URL: http://localhost:5173
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET}
+      GOOGLE_CALLBACK_URL: ${GOOGLE_CALLBACK_URL:-http://localhost:3000/api/v1/auth/google/callback}
+      MICROSOFT_CLIENT_ID: ${MICROSOFT_CLIENT_ID}
+      MICROSOFT_CLIENT_SECRET: ${MICROSOFT_CLIENT_SECRET}
+      MICROSOFT_CALLBACK_URL: ${MICROSOFT_CALLBACK_URL:-http://localhost:3000/api/v1/auth/microsoft/callback}
+      LINKEDIN_CLIENT_ID: ${LINKEDIN_CLIENT_ID}
+      LINKEDIN_CLIENT_SECRET: ${LINKEDIN_CLIENT_SECRET}
+      LINKEDIN_CALLBACK_URL: ${LINKEDIN_CALLBACK_URL:-http://localhost:3000/api/v1/auth/linkedin/callback}
+      CHOKIDAR_USEPOLLING: "true"
+      CHOKIDAR_INTERVAL: "500"
+      TSX_WATCH_POLLING: "true"
+      CI: "true"
     volumes:
       - ./backend/src:/app/src
       - ./backend/prisma:/app/prisma
       - ./backend/prisma.config.ts:/app/prisma.config.ts
-      - backend-node-modules:/app/node_modules
+      - ./backend/assets:/app/assets
+      - backend-backups:/app/backups
+      - backend-uploads:/app/uploads
+      # storage.ts resuelve UPLOADS_DIR a /uploads (3 niveles sobre src/config): mismo volumen
+      # montado ahí para que las evidencias persistan.
+      - backend-uploads:/uploads
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:3000/api/v1/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
+    networks:
+      - coso2-network
+
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: coso2-pgadmin
+    restart: unless-stopped
+    ports:
+      - "5050:80"
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-admin@deltaconsult.bo}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-admin123}   # solo dev local
     networks:
       - coso2-network
 
@@ -73,12 +119,14 @@ services:
     ports:
       - "5173:5173"
     environment:
-      VITE_API_URL: http://localhost:3000/api/v1
-      VITE_WS_URL: http://localhost:3000
+      # El frontend usa baseURL /api/v1 + proxy de Vite (vite.config.ts) → backend en la red de compose.
+      VITE_PROXY_TARGET: http://backend:3000
+      CHOKIDAR_USEPOLLING: "true"
+      CHOKIDAR_INTERVAL: "500"
+      CI: "true"
     volumes:
       - ./frontend/src:/app/src
       - ./frontend/public:/app/public
-      - frontend-node-modules:/app/node_modules
     depends_on:
       - backend
     networks:
@@ -87,8 +135,8 @@ services:
 volumes:
   postgres-data:
   redis-data:
-  backend-node-modules:
-  frontend-node-modules:
+  backend-backups:
+  backend-uploads:
 
 networks:
   coso2-network:

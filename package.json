@@ -1,0 +1,8 @@
+{
+  "name": "coso2-monorepo",
+  "private": true,
+  "description": "Delta Consult COSO II — monorepo root. Deps reales en backend/, frontend/, e2e/.",
+  "scripts": {
+    "restore-drill": "bash scripts/restore-drill.sh"
+  }
+}

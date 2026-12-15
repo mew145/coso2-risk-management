@@ -2,12 +2,14 @@ import type { OAuthProvider } from '../../../generated/prisma/enums.js';
 import { prisma } from '../../../config/prisma.js';
 import { authService, type SessionInfo } from '../auth.service.js';
 import { AppError } from '../../../shared/errors/appError.js';
+import { writeAuditLog } from '../../../shared/utils/audit.js';
 
 export interface OAuthProfile {
   provider: OAuthProvider;
   providerAccountId: string;
   email: string;
   displayName?: string;
+  avatarUrl?: string;
 }
 
 /**
@@ -55,20 +57,39 @@ export async function handleOAuthLogin(
     });
   }
 
+  // Set avatar from OAuth provider if user has none
+  if (profile.avatarUrl && !user.avatarUrl) {
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { avatarUrl: profile.avatarUrl },
+    });
+  }
+
+  // OAuth provider already verified the email, mark it as verified
+  if (!user.emailVerified) {
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { emailVerified: new Date() },
+    });
+  }
+
   // Crear sesión y generar tokens usando el método público del authService
   const tokenPair = await authService.createSessionForOAuth(user.id, user.role, sessionInfo);
 
   // Registrar login OAuth en pista de auditoría
-  await prisma.auditLog.create({
-    data: {
+  // Ruido de sesión → bestEffort (no bloquea el login si la auditoría falla)
+  await writeAuditLog(
+    {
       userId: user.id,
       action: 'LOGIN',
       entityType: 'User',
       entityId: user.id,
       ipAddress: sessionInfo.ipAddress ?? null,
       metadata: { provider: profile.provider },
+      actor: { name: user.fullName ?? null, email: user.email ?? null, role: user.role ?? null },
     },
-  });
+    { bestEffort: true },
+  );
 
   return tokenPair;
 }

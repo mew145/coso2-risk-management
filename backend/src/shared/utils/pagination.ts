@@ -31,7 +31,7 @@ export function buildPaginatedResult<T extends { id: string }>(
   limit: number,
   totalCount: number,
 ): { items: T[]; nextCursor: string | null; totalCount: number } {
-  const pageSize = Math.min(limit, 25);
+  const pageSize = Math.min(limit, 100);
   const hasNextPage = items.length > pageSize;
   const pageItems = hasNextPage ? items.slice(0, pageSize) : items;
   const nextCursor = hasNextPage ? (pageItems[pageItems.length - 1]?.id ?? null) : null;

@@ -1,0 +1,160 @@
+# Production override — use with:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#
+# Differences from dev:
+#   - Backend: imagen `prod` (multi-stage) → `node dist/index.js`, sin fuentes TS ni devDeps, USER node.
+#   - Migraciones: servicio one-off `migrate` (target `migrate`) corre `prisma migrate deploy`
+#     antes del backend. El seed NUNCA corre en producción.
+#   - `environment` del backend se REEMPLAZA (!override): no hereda FRONTEND_URL localhost, CI=true,
+#     polling de chokidar/tsx ni callbacks OAuth localhost del compose de dev.
+#   - Sin puertos publicados para postgres/redis/backend: solo nginx (frontend) expone 80.
+#     nginx hace proxy de /api/ y /socket.io/ al backend (mismo origen, VITE_API_URL=/api/v1).
+#   - pgAdmin deshabilitado (profile `dev-tools`, nunca se levanta salvo --profile dev-tools).
+#   - Redis con password obligatoria + appendonly + LRU.
+#   - Restart policy: always.
+#
+# Variables requeridas (en .env raíz o entorno del host): JWT_SECRET, JWT_REFRESH_SECRET (≥32),
+# REDIS_PASSWORD, FRONTEND_URL (https://…), BACKUP_PUBLIC_KEY (backups cifrados), DB_PASSWORD.
+# Secretos adicionales (SMTP_*, SENTRY_*, BACKUP_S3_*, OAuth) en backend/.env.production (env_file).
+
+services:
+  postgres:
+    ports: !reset []   # do NOT expose DB port to host in production
+    restart: always
+    environment:
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set in production}
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+          cpus: '2'
+        reservations:
+          memory: 1G
+          cpus: '0.5'
+
+  redis:
+    ports: !reset []   # do NOT expose Redis port to host in production
+    restart: always
+    command: >
+      redis-server
+      --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
+      --appendonly yes
+      --maxmemory 512mb
+      --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
+    deploy:
+      resources:
+        limits:
+          memory: 768M
+          cpus: '1'
+        reservations:
+          memory: 128M
+
+  # One-off: aplica migraciones y termina. El backend espera a que finalice OK.
+  migrate:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: migrate
+    image: coso2-backend-migrate:prod
+    restart: "no"
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${DB_USER:-coso2_user}:${DB_PASSWORD:?DB_PASSWORD must be set in production}@postgres:5432/${DB_NAME:-coso2_db}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - coso2-network
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: prod
+    image: coso2-backend:prod
+    restart: always
+    ports: !reset []   # solo accesible vía nginx (frontend) en la red interna
+    env_file: !override
+      - path: ${BACKEND_ENV_FILE:-./backend/.env.production}
+        required: false
+    environment: !override
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: postgresql://${DB_USER:-coso2_user}:${DB_PASSWORD:?DB_PASSWORD must be set in production}@postgres:5432/${DB_NAME:-coso2_db}
+      REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD must be set}@redis:6379
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?JWT_REFRESH_SECRET must be set}
+      FRONTEND_URL: ${FRONTEND_URL:?FRONTEND_URL must be set (https://...)}
+      BACKUP_PUBLIC_KEY: ${BACKUP_PUBLIC_KEY:?BACKUP_PUBLIC_KEY must be set (backups cifrados)}
+      BACKUPS_DIR: /app/backups
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_CALLBACK_URL: ${GOOGLE_CALLBACK_URL:-}
+      MICROSOFT_CLIENT_ID: ${MICROSOFT_CLIENT_ID:-}
+      MICROSOFT_CLIENT_SECRET: ${MICROSOFT_CLIENT_SECRET:-}
+      MICROSOFT_CALLBACK_URL: ${MICROSOFT_CALLBACK_URL:-}
+      LINKEDIN_CLIENT_ID: ${LINKEDIN_CLIENT_ID:-}
+      LINKEDIN_CLIENT_SECRET: ${LINKEDIN_CLIENT_SECRET:-}
+      LINKEDIN_CALLBACK_URL: ${LINKEDIN_CALLBACK_URL:-}
+    volumes: !override
+      - backend-backups:/app/backups
+      - backend-uploads:/app/uploads
+      - backend-uploads:/uploads
+    depends_on: !override
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+          cpus: '2'
+        reservations:
+          memory: 512M
+          cpus: '0.5'
+    # 12.6 log centralization: driver json-file con rotation evita disco lleno.
+    # Para Loki/ELK reemplazar driver por gelf/loki/syslog.
+    logging:
+      driver: json-file
+      options:
+        max-size: '100m'
+        max-file: '10'
+        labels: 'service=coso2-backend,env=production'
+
+  frontend:
+    restart: always
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.prod
+      args:
+        # Variables PROD_* separadas: el .env raíz de dev define VITE_API_URL=http://localhost:3000/... 
+        # y no debe filtrarse al bundle de producción. Default: mismo origen vía nginx.
+        VITE_API_URL: ${PROD_VITE_API_URL:-/api/v1}
+        VITE_WS_URL: ${PROD_VITE_WS_URL:-}
+    image: coso2-frontend:prod
+    ports: !override
+      - "80:80"  # nginx: SPA + proxy /api/ y /socket.io/ → backend:3000
+    environment: !reset {}  # nginx doesn't need Vite env vars at runtime
+    volumes: !reset []  # use built image, no source mounts
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: '0.5'
+    logging:
+      driver: json-file
+      options:
+        max-size: '50m'
+        max-file: '5'
+        labels: 'service=coso2-frontend,env=production'
+
+  pgadmin:
+    profiles: ["dev-tools"]  # nunca se levanta en producción salvo `--profile dev-tools`
+    ports: !reset []

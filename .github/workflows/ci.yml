@@ -1,0 +1,384 @@
+name: CI
+
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '0 5 * * 1' # lunes 05:00 UTC — restore drill semanal
+  workflow_dispatch: {}
+
+# pnpm fijado: debe coincidir con "packageManager" de backend/ y frontend/package.json
+# y con PNPM_VERSION de los Dockerfiles.
+env:
+  PNPM_VERSION: 10.34.9
+  NODE_VERSION: 22
+
+jobs:
+  # ── Backend ──────────────────────────────────────────────────────────────────
+  backend:
+    name: Backend — typecheck, tests, drift & audit
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+
+    # Postgres 17 (= docker-compose / pg_dump 17 de la imagen) + Redis
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: coso2_user
+          POSTGRES_PASSWORD: coso2_pass
+          POSTGRES_DB: coso2_db
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+
+    env:
+      DATABASE_URL: postgresql://coso2_user:coso2_pass@localhost:5433/coso2_db
+      SHADOW_DATABASE_URL: postgresql://coso2_user:coso2_pass@localhost:5433/coso2_shadow
+      REDIS_URL: redis://localhost:6379
+      JWT_SECRET: ci_test_secret_min_32_chars_long_xxxxx
+      JWT_REFRESH_SECRET: ci_test_refresh_min_32_chars_long_xxx
+      NODE_ENV: test
+      PGPASSWORD: coso2_pass
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: backend/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma client
+        run: pnpm exec prisma generate
+
+      - name: Detect schema drift (migrations vs schema.prisma)
+        run: |
+          # Prisma 7 ya no acepta --shadow-database-url: la shadow DB va en un config dedicado.
+          psql -h localhost -p 5433 -U coso2_user -d coso2_db -c "CREATE DATABASE coso2_shadow;"
+          cat > prisma.drift.config.ts <<'EOF'
+          import { defineConfig } from 'prisma/config';
+          export default defineConfig({
+            schema: 'prisma/schema.prisma',
+            migrations: { path: 'prisma/migrations' },
+            datasource: {
+              url: process.env['DATABASE_URL']!,
+              shadowDatabaseUrl: process.env['SHADOW_DATABASE_URL']!,
+            },
+          });
+          EOF
+          set +e
+          pnpm exec prisma migrate diff --config prisma.drift.config.ts \
+            --from-migrations prisma/migrations \
+            --to-schema prisma/schema.prisma \
+            --exit-code
+          code=$?
+          set -e
+          rm -f prisma.drift.config.ts
+          if [ "$code" -eq 2 ]; then
+            echo "❌ schema.prisma tiene cambios sin migración. Generar con: npx prisma migrate dev --name <desc>"
+            exit 1
+          elif [ "$code" -ne 0 ]; then
+            echo "❌ prisma migrate diff falló (exit $code)"; exit 1
+          fi
+          echo "✓ Migraciones y schema.prisma sincronizados"
+
+      - name: Apply migrations
+        run: pnpm exec prisma migrate deploy
+
+      - name: Typecheck
+        run: pnpm exec tsc --noEmit
+
+      - name: Unit tests (vitest)
+        run: pnpm exec vitest run --reporter=default
+
+      - name: Build (tsc → dist)
+        run: pnpm build
+
+      - name: Audit dependencies (high/critical only)
+        run: pnpm audit --audit-level=high
+
+  # ── Frontend ─────────────────────────────────────────────────────────────────
+  frontend:
+    name: Frontend — lint, typecheck, build & audit
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # biome check src/ (formato + imports + lint). Falla solo con errores; warnings no bloquean.
+      - name: Lint (biome)
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm exec tsc --noEmit
+
+      # tsc -b && vite build — mismo comando que Dockerfile.prod
+      - name: Build
+        run: pnpm build
+        env:
+          VITE_API_URL: /api/v1
+
+      - name: Audit dependencies (high/critical only)
+        run: pnpm audit --audit-level=high
+
+  # ── Secrets scan (BLOQUEANTE: PR rojo si encuentra secretos) ────────────────
+  secrets:
+    name: Secrets scan
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # full history for trufflehog
+
+      # Capa 1: TruffleHog scan diferencial PR (verificados = bloqueante). Tag fijo (no @main).
+      - name: TruffleHog — scan for leaked secrets
+        uses: trufflesecurity/trufflehog@v3.99.8
+        with:
+          path: ./
+          base: ${{ github.event.repository.default_branch }}
+          head: HEAD
+          extra_args: --only-verified   # la action ya agrega --fail
+
+      # Capa 2: bloquear si alguien commitea .env / archivos sensibles
+      - name: Block sensitive files in commit
+        run: |
+          set -e
+          forbidden=(
+            "backend/.env"
+            "frontend/.env"
+            ".env"
+            ".env.local"
+            ".env.production"
+            "backend/.env.production"
+          )
+          fail=0
+          for f in "${forbidden[@]}"; do
+            if git ls-files --error-unmatch "$f" >/dev/null 2>&1; then
+              echo "❌ Archivo prohibido en repo: $f"
+              fail=1
+            fi
+          done
+          if [ "$fail" -eq 1 ]; then
+            echo ""
+            echo "Estos archivos contienen secretos y NO deben commitearse."
+            echo "Para retirarlos del repo: git rm --cached <archivo>"
+            exit 1
+          fi
+          echo "✓ Sin archivos sensibles commiteados"
+
+      # Capa 3: detectar patrones obvios de secrets hardcoded en src/
+      - name: Grep hardcoded secrets patterns
+        run: |
+          set -e
+          patterns=(
+            'GOCSPX-[A-Za-z0-9_-]+'         # Google OAuth client secret
+            'sk_live_[A-Za-z0-9]+'          # Stripe live key
+            'sk_test_[A-Za-z0-9]+'          # Stripe test key
+            'AKIA[A-Z0-9]{16}'              # AWS access key
+            'ghp_[A-Za-z0-9]{36}'           # GitHub personal token
+            'eyJ[A-Za-z0-9_-]{20,}\.eyJ'   # JWT-like (en código source es sospechoso)
+          )
+          found=0
+          for p in "${patterns[@]}"; do
+            matches=$(grep -rE "$p" --include='*.ts' --include='*.tsx' --include='*.js' --include='*.json' \
+              --exclude-dir=node_modules --exclude-dir=dist --exclude-dir=.git \
+              backend/src frontend/src 2>/dev/null || true)
+            if [ -n "$matches" ]; then
+              echo "❌ Patrón sospechoso encontrado: $p"
+              echo "$matches"
+              found=1
+            fi
+          done
+          if [ "$found" -eq 1 ]; then exit 1; fi
+          echo "✓ Sin patrones de secretos hardcoded"
+
+  # ── Docker images (build de verificación, sin push) ─────────────────────────
+  docker:
+    name: Docker — build prod images
+    runs-on: ubuntu-latest
+    if: github.event_name != 'schedule'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build backend (target prod)
+        run: docker build --target prod -t coso2-backend:ci backend
+      - name: Smoke — dist presente y sin fuentes TS
+        run: |
+          docker run --rm --entrypoint sh coso2-backend:ci -c \
+            'test -f dist/index.js && test ! -d src && id -un | grep -qx node && echo "✓ imagen prod OK"'
+      - name: Build frontend (Dockerfile.prod)
+        run: docker build -f frontend/Dockerfile.prod --build-arg VITE_API_URL=/api/v1 -t coso2-frontend:ci frontend
+      - name: Compose config (dev / prod / e2e)
+        env:
+          JWT_SECRET: ci_test_secret_min_32_chars_long_xxxxx
+          JWT_REFRESH_SECRET: ci_test_refresh_min_32_chars_long_xxx
+          DB_PASSWORD: ci
+          REDIS_PASSWORD: ci
+          FRONTEND_URL: https://coso.example.bo
+          BACKUP_PUBLIC_KEY: ci
+        run: |
+          docker compose -f docker-compose.yml config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.prod.yml config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.e2e.yml config --quiet
+
+  # ── Dependency review (PRs to main only) ─────────────────────────────────────
+  dep-review:
+    name: Dependency review
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: high
+
+  # ── Restore drill (semanal): backup job REAL cifrado → descifrar → restaurar → validar ──
+  restore-drill:
+    name: Restore drill (encrypted backup round-trip)
+    runs-on: ubuntu-latest
+    # Solo en el cron semanal o disparo manual — no en cada push/PR.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: coso2_user
+          POSTGRES_PASSWORD: coso2_pass
+          POSTGRES_DB: coso2_db
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DATABASE_URL: postgresql://coso2_user:coso2_pass@localhost:5433/coso2_db
+      REDIS_URL: redis://localhost:6379
+      JWT_SECRET: ci_test_secret_min_32_chars_long_xxxxx
+      JWT_REFRESH_SECRET: ci_test_refresh_min_32_chars_long_xxx
+      NODE_ENV: test
+      PGPASSWORD: coso2_pass
+      # Mismo mecanismo que producción (/app/backups vía BACKUPS_DIR)
+      BACKUPS_DIR: ${{ github.workspace }}/drill-backups
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: backend/pnpm-lock.yaml
+
+      - name: Install PostgreSQL 17 client (= pg_dump de la imagen)
+        run: |
+          sudo sh -c 'echo "deb http://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" > /etc/apt/sources.list.d/pgdg.list'
+          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo gpg --dearmor -o /etc/apt/trusted.gpg.d/postgresql.gpg
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-17
+          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
+
+      - name: Install dependencies (backend)
+        working-directory: backend
+        run: pnpm install --frozen-lockfile
+
+      - name: Prepare DB (migrate + seed sin usuarios demo)
+        working-directory: backend
+        env:
+          SEED_DEMO_USERS: 'false'
+        run: |
+          pnpm exec prisma generate
+          pnpm exec prisma migrate deploy
+          pnpm run seed
+
+      - name: Generate ephemeral X25519 keypair
+        id: keys
+        run: |
+          node scripts/backup-genkey.mjs --quiet > "$RUNNER_TEMP/keys.txt"
+          echo "pub=$(sed -n 1p "$RUNNER_TEMP/keys.txt")" >> "$GITHUB_OUTPUT"
+          # La privada NO va a outputs (evita aparecer en logs); se queda en archivo temporal.
+          sed -n 2p "$RUNNER_TEMP/keys.txt" > "$RUNNER_TEMP/priv.b64"
+
+      - name: Run REAL backup job (runBackupJob → BACKUPS_DIR, cifrado)
+        working-directory: backend
+        env:
+          BACKUP_PUBLIC_KEY: ${{ steps.keys.outputs.pub }}
+        run: |
+          pnpm exec tsx -e "import('./src/jobs/backup.job.ts').then((m) => m.runBackupJob({ type: 'manual' })).then(() => process.exit(0), (e) => { console.error(e); process.exit(1); })"
+          ENC=$(ls -1t "$BACKUPS_DIR"/*.sql.gz.enc | head -1)
+          test -n "$ENC" || { echo "❌ El job no generó un .sql.gz.enc en $BACKUPS_DIR"; exit 1; }
+          if grep -qa "PostgreSQL database dump" "$ENC"; then
+            echo "❌ El archivo cifrado expone texto plano"; exit 1
+          fi
+          echo "ENC=$ENC" >> "$GITHUB_ENV"
+          echo "✓ Backup cifrado generado por el job real: $ENC"
+
+      - name: Decrypt with private key
+        run: |
+          node scripts/backup-decrypt.mjs "$ENC" "$(cat "$RUNNER_TEMP/priv.b64")" "$RUNNER_TEMP/restored.sql.gz"
+          gzip -t "$RUNNER_TEMP/restored.sql.gz"
+          zcat "$RUNNER_TEMP/restored.sql.gz" | head -c 400 | grep -q "PostgreSQL database dump"
+          echo "✓ Descifrado OK (gzip válido, dump PostgreSQL)"
+
+      - name: Restore into fresh DB & validate
+        run: |
+          psql -h localhost -p 5433 -U coso2_user -d coso2_db -c "DROP DATABASE IF EXISTS coso2_restore_test;"
+          psql -h localhost -p 5433 -U coso2_user -d coso2_db -c "CREATE DATABASE coso2_restore_test;"
+          gunzip -c "$RUNNER_TEMP/restored.sql.gz" | psql -v ON_ERROR_STOP=1 -h localhost -p 5433 -U coso2_user -d coso2_restore_test -q >/dev/null
+          q() { psql -h localhost -p 5433 -U coso2_user -d coso2_restore_test -t -A -c "$1" | tr -d '[:space:]'; }
+          TABLES=$(q "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")
+          MIGR=$(q "SELECT count(*) FROM _prisma_migrations WHERE finished_at IS NOT NULL;")
+          USERS=$(q "SELECT count(*) FROM users;")
+          echo "Tablas=$TABLES Migraciones=$MIGR Usuarios=$USERS"
+          fail=0
+          [ "${TABLES:-0}" -ge 20 ] || { echo "❌ Tablas < 20"; fail=1; }
+          [ "${MIGR:-0}" -ge 1 ]   || { echo "❌ Sin migraciones aplicadas"; fail=1; }
+          [ "${USERS:-0}" -ge 1 ]  || { echo "❌ Sin usuarios"; fail=1; }
+          if [ "$fail" -eq 1 ]; then exit 1; fi
+          echo "✅ RESTORE DRILL OK — backup cifrado del job real restaurable y consistente."

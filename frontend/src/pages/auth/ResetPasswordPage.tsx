@@ -1,14 +1,14 @@
-import { useState } from 'react';
-import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { Link, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Check, Eye, EyeOff, Loader2, X } from 'lucide-react';
-import { resetPasswordSchema, type ResetPasswordInput } from '@lib/validators';
-import { api } from '@lib/api';
 import { Button } from '@components/ui/button';
 import { Input } from '@components/ui/input';
 import { Label } from '@components/ui/label';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { api } from '@lib/api';
 import { cn } from '@lib/utils';
+import { type ResetPasswordInput, resetPasswordSchema } from '@lib/validators';
+import { ArrowLeft, Check, Eye, EyeOff, Loader2, X } from 'lucide-react';
+import { useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { Link, useSearchParams } from 'react-router-dom';
 
 const PASSWORD_RULES = [
   { label: 'Mínimo 8 caracteres', test: (v: string) => v.length >= 8 },
@@ -66,7 +66,10 @@ export default function ResetPasswordPage() {
       setSuccess(true);
     } catch (err) {
       const resp = err as { response?: { data?: { message?: string } } };
-      setError(resp.response?.data?.message ?? 'Error al restablecer la contraseña. El enlace puede haber expirado');
+      setError(
+        resp.response?.data?.message ??
+          'Error al restablecer la contraseña. El enlace puede haber expirado',
+      );
     } finally {
       setIsLoading(false);
     }
@@ -108,9 +111,7 @@ export default function ResetPasswordPage() {
           <h1 className="text-2xl font-bold tracking-tight text-foreground">
             Restablecer contraseña
           </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Ingrese su nueva contraseña
-          </p>
+          <p className="mt-1 text-sm text-muted-foreground">Ingrese su nueva contraseña</p>
         </div>
 
         {error && (

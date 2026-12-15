@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(echo \"TEST=$?\")",
+      "Bash(echo \"FE=$?\")",
+      "Bash(docker exec *)",
+      "Bash(docker compose *)",
+      "Bash(curl -s http://localhost:3000/api/v1/health)",
+      "Bash(curl -s -X POST http://localhost:3000/api/v1/auth/login -H \"Content-Type: application/json\" -d '{\"email\":\"admin@deltaconsult.bo\",\"password\":\"Admin@Delta2024!\"}')",
+      "Bash(curl -s http://localhost:3000/metrics)",
+      "Bash(curl -s -H \"Authorization: Bearer wrong\" http://localhost:3000/metrics)",
+      "Bash(python -c ' *)",
+      "Bash(curl -s -I http://localhost:3000/uploads/avatars/391c92bb-e956-418c-a5c8-0d80fae01341.png)",
+      "Bash(curl -s http://localhost:5173/admin/expert -o /dev/null -w \"HTTP=%{http_code}\\\\n\")"
+    ]
+  }
+}

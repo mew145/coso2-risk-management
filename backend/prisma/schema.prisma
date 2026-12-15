@@ -63,35 +63,124 @@ enum AuditAction {
   LOGOUT
   LOGIN_FAILED
   ACCOUNT_LOCKED
+  EXPORT
+  APPROVE
+  REJECT
+  RESTORE
+  VERIFY
+}
+
+// Tabla Nº 5 G/CE-018 v2 — Matriz Diseño × Eficacia
+enum DeficiencyType {
+  CONTROL_INEXISTENTE    // diseño=NO, eficacia=0 → afecta eficacia
+  CONTROL_NO_DISENADO    // diseño=NO, eficacia=1 → no afecta eficacia
+  CONTROL_MAL_APLICADO   // diseño=SI, eficacia=0 → mal aplicado
+  NINGUNA                // diseño=SI, eficacia=1 → control adecuado
+}
+
+// Tabla Nº 6 G/CE-018 v2 — Significatividad de deficiencias
+enum SignificatividadDeficiencia {
+  MUY_SIGNIFICATIVAS    // CPO < 0.34
+  SIGNIFICATIVAS        // 0.34 ≤ CPO < 0.67
+  NO_SIGNIFICATIVAS     // CPO ≥ 0.67
+}
+
+// CGR § 6.3 — técnicas de muestreo para pruebas de cumplimiento
+enum SamplingType {
+  CRITERIO     // muestreo a criterio del auditor
+  ESTADISTICO  // muestreo estadístico con confianza y error
+}
+
+// CGR Ley 1178 — naturaleza del riesgo identificado
+enum RiskNature {
+  INHERENTE   // riesgo propio de la operación
+  FRAUDE      // riesgo de actos fraudulentos
+  CONTROL     // deficiencia control existente
+}
+
+// CGR — ciclo de vida del Informe (G/CE-018 v2 § 7.3)
+enum ReportStage {
+  PENDIENTE             // proyecto recién creado, sin evaluación
+  EVALUACION_COMPLETA   // todas las instancias aprobadas
+  INFORME_BORRADOR      // auditor redacta el informe
+  INFORME_REVISADO      // supervisor revisa
+  INFORME_FINAL         // gerente aprueba para entrega
+  ENTREGADO             // entregado al cliente
+}
+
+// ─── COSO ERM 2004 (capa de gestión, paralela al núcleo IC) ──────────────────
+// Comp 2 · Establecimiento de objetivos — 4 categorías oficiales ERM 2004
+enum ObjectiveCategory {
+  ESTRATEGICO
+  OPERATIVO
+  REPORTE
+  CUMPLIMIENTO
+}
+
+// Comp 1 · Ambiente interno — nivel de apetito al riesgo (cualitativo) [decisión propia]
+enum AppetiteLevel {
+  BAJO
+  MODERADO
+  ALTO
+}
+
+// Comp 3 · Identificación de eventos — naturaleza del evento (ERM 2004)
+enum EventType {
+  AMENAZA
+  OPORTUNIDAD
 }
 
 // ─── Auth & Users ─────────────────────────────────────────────────────────────
 
 model User {
-  id                   String    @id @default(uuid()) @db.Uuid
-  email                String    @unique
-  passwordHash         String?
-  fullName             String
-  avatarUrl            String?
-  role                 Role      @default(AUDITOR)
-  isActive             Boolean   @default(true)
-  failedLoginAttempts  Int       @default(0)
-  lockedUntil          DateTime?
-  createdAt            DateTime  @default(now())
-  updatedAt            DateTime  @updatedAt
-  deletedAt            DateTime?
+  id                          String    @id @default(uuid()) @db.Uuid
+  email                       String    @unique
+  passwordHash                String?
+  fullName                    String
+  avatarUrl                   String?
+  role                        Role      @default(AUDITOR)
+  isActive                    Boolean   @default(true)
+  failedLoginAttempts         Int       @default(0)
+  lockedUntil                 DateTime?
+  totpSecret                  String?
+  totpEnabled                 Boolean   @default(false)
+  emailVerified               DateTime?
+  emailVerificationTokenHash  String?   @unique
+  emailVerificationExpiresAt  DateTime?
+  // CGR Informe Ejecutivo (G/CE-018 v2 § 7.2.1 i) — N° registro profesional auditor
+  professionalLicense         String?
+  createdAt                   DateTime  @default(now())
+  updatedAt                   DateTime  @updatedAt
+  deletedAt                   DateTime?
 
   sessions             Session[]
   oauthAccounts        OAuthAccount[]
   passwordResetTokens  PasswordResetToken[]
+  invitationTokens     InvitationToken[]
   auditLogs            AuditLog[]
   notifications        Notification[]
   notificationPrefs    NotificationPreference[]
   uploadedFiles        FileRecord[]
   workflowTransitions  WorkflowTransition[]
   backupRecords        BackupRecord[]
+  reportTemplates      ReportTemplate[]
+  totpBackupCodes      TotpBackupCode[]
+  controlDeficiencies  ControlDeficiency[]
 
   @@map("users")
+}
+
+model TotpBackupCode {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  codeHash  String    @unique
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user      User      @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@map("totp_backup_codes")
 }
 
 model Session {
@@ -107,6 +196,7 @@ model Session {
 
   user          User     @relation(fields: [userId], references: [id])
 
+  @@index([userId])
   @@map("sessions")
 }
 
@@ -120,6 +210,7 @@ model OAuthAccount {
   user              User          @relation(fields: [userId], references: [id])
 
   @@unique([provider, providerAccountId])
+  @@index([userId])
   @@map("oauth_accounts")
 }
 
@@ -133,7 +224,23 @@ model PasswordResetToken {
 
   user       User      @relation(fields: [userId], references: [id])
 
+  @@index([userId])
   @@map("password_reset_tokens")
+}
+
+model InvitationToken {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @db.Uuid
+  tokenHash  String    @unique
+  email      String
+  usedAt     DateTime?
+  expiresAt  DateTime
+  createdAt  DateTime  @default(now())
+
+  user       User      @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@map("invitation_tokens")
 }
 
 // ─── Clients & Projects ───────────────────────────────────────────────────────
@@ -152,6 +259,7 @@ model Client {
   deletedAt      DateTime?
 
   projects       AuditProject[]
+  riskAppetites  RiskAppetite[]
 
   @@map("clients")
 }
@@ -166,6 +274,24 @@ model AuditProject {
   status                ProjectStatus @default(PLANIFICACION)
   managerId             String        @db.Uuid
   supervisorId          String        @db.Uuid
+  version               Int           @default(0)
+  // CGR Informe Ejecutivo (G/CE-018 v2 § 7.2.1)
+  strengths             String[]      @default([])   // sección g) fortalezas/logros significativos
+  paragraphEmphasis     String?                      // sección h) párrafo de énfasis personalizable
+  // §7.2.1: fecha de corte de la evaluación y origen/motivo de la orden de trabajo
+  fechaCorte            DateTime?
+  origenOrden           String?
+  // §7.2.1 b): categorías de objetivos examinadas (OPERACIONES | INFORMACION | CUMPLIMIENTO)
+  categoriasObjetivos   String[]      @default([])
+  // §7.2.1 h) / NAG 216.06: informes de responsabilidad emitidos
+  informesResponsabilidad String[]    @default([])
+  // §7.2.2: la fecha del Informe Analítico debe coincidir con la del Ejecutivo. Se fija al pasar a INFORME_BORRADOR
+  // (se actualiza al pasar a INFORME_FINAL) y ambos informes la usan.
+  fechaEmisionInforme   DateTime?
+  // CGR § 4 — conocimiento de la entidad
+  entityProfile         Json?                        // {naturaleza_juridica, sector_economico, tamano_operacional, cambios_recientes[], evaluaciones_previas[]}
+  // CGR § 7.3 — ciclo informe
+  reportStage           ReportStage   @default(PENDIENTE)
   createdAt             DateTime      @default(now())
   updatedAt             DateTime      @updatedAt
   deletedAt             DateTime?
@@ -175,8 +301,14 @@ model AuditProject {
   questionnaires        QuestionnaireInstance[]
   risks                 Risk[]
   kris                  KRI[]
+  objectives            Objective[]
+  riskEvents            RiskEvent[]
   workflowTransitions   WorkflowTransition[]
 
+  @@index([clientId])
+  @@index([managerId])
+  @@index([supervisorId])
+  @@index([status])
   @@map("audit_projects")
 }
 
@@ -186,6 +318,7 @@ model ProjectAuditor {
   project    AuditProject @relation(fields: [projectId], references: [id])
 
   @@id([projectId, auditorId])
+  @@index([auditorId])
   @@map("project_auditors")
 }
 
@@ -194,8 +327,12 @@ model ProjectAuditor {
 model QuestionnaireTemplate {
   id          String          @id @default(uuid()) @db.Uuid
   name        String
-  formCode    String          @unique // F-6209, F-6210, F-6211
+  formCode    String          @unique // F-6209, F-6210, F-6211 (legacy CE/18: F-6209-CE18…)
   description String?
+  // BINARIA (G/CE-018 v2: eficacia 0/1, §5.16.2 f) | ESCALA_0_5 (cuestionarios CE/18 anteriores)
+  escala      String          @default("BINARIA")
+  // Versión normativa del cuestionario (ej. "G/CE-018 v2")
+  version     String?
   isActive    Boolean         @default(true)
   createdAt   DateTime        @default(now())
   updatedAt   DateTime        @updatedAt
@@ -218,22 +355,33 @@ model CosoComponent {
   risks       Risk[]
   kris        KRI[]
   fuzzyRules  FuzzyRule[]
+  outputMFs   ComponentOutputMF[]
+  engineConfig FuzzyEngineConfig?
+  deficiencies ControlDeficiency[]
 
+  @@index([templateId])
   @@map("coso_components")
 }
 
 model Factor {
   id            String        @id @default(uuid()) @db.Uuid
   name          String
+  code          String?
   optimalScore  Float
-  influence     Float
+  influence     Float         @default(0)
   orderIndex    Int
   componentId   String        @db.Uuid
+  parentId      String?       @db.Uuid
 
   component     CosoComponent @relation(fields: [componentId], references: [id])
+  parent        Factor?       @relation("FactorHierarchy", fields: [parentId], references: [id])
+  children      Factor[]      @relation("FactorHierarchy")
   questions     MainQuestion[]
   membershipFns MembershipFunctionConfig[]
+  deficiencies  ControlDeficiency[]
 
+  @@index([componentId])
+  @@index([parentId])
   @@map("factors")
 }
 
@@ -241,12 +389,17 @@ model MainQuestion {
   id          String         @id @default(uuid()) @db.Uuid
   text        String
   orderIndex  Int
+  // Numeración del control en el cuestionario G/CE-018 v2 (ej. "1.1")
+  numero      String?
+  // Título que agrupa el control (ej. "1. Código de ética"); solo agrupa, no pondera
+  seccion     String?
   factorId    String         @db.Uuid
 
   factor      Factor         @relation(fields: [factorId], references: [id])
   subQuestions SubQuestion[]
   responses   QuestionResponse[]
 
+  @@index([factorId])
   @@map("main_questions")
 }
 
@@ -259,6 +412,7 @@ model SubQuestion {
   mainQuestion   MainQuestion     @relation(fields: [mainQuestionId], references: [id])
   checks         SubQuestionCheck[]
 
+  @@index([mainQuestionId])
   @@map("sub_questions")
 }
 
@@ -268,15 +422,32 @@ model QuestionnaireInstance {
   templateId  String         @db.Uuid
   auditorId   String         @db.Uuid
   status      ApprovalStatus @default(EN_PROGRESO)
+  dueDate     DateTime?
+  // "Supervisado por" del componente (cuestionario) — Tabla Nº 3, §5.16.2 i)
+  supervisorId String?       @db.Uuid
+  // Reapertura excepcional de una instancia APROBADO (ISA 230 ¶16): motivo, quién y cuándo
+  reopenedAt     DateTime?
+  reopenedById   String?     @db.Uuid
+  reopenReason   String?
   createdAt   DateTime       @default(now())
   updatedAt   DateTime       @updatedAt
+  deletedAt   DateTime?
 
   project     AuditProject          @relation(fields: [projectId], references: [id])
   template    QuestionnaireTemplate @relation(fields: [templateId], references: [id])
   responses   QuestionResponse[]
   diagnoses   ExpertDiagnosis[]
   transitions WorkflowTransition[]
+  deficiencies ControlDeficiency[]
+  samplingProcedures SamplingProcedure[]
 
+  @@index([projectId])
+  @@index([auditorId])
+  @@index([templateId])
+  @@index([status])
+  @@index([deletedAt])
+  @@index([projectId, status, deletedAt])
+  @@index([dueDate, status])
   @@map("questionnaire_instances")
 }
 
@@ -286,16 +457,27 @@ model QuestionResponse {
   mainQuestionId   String           @db.Uuid
   designAnswer     String?          // SI, NO, NA
   complianceScore  Int?             // 0-5
-  workPaperRef     String?
+  workPaperRef     String?          // Ref. PT de EFICACIA (Tabla Nº 3, §5.16.2 g)
+  // Ref. PT de DISEÑO (Tabla Nº 3, §5.16.2 e)
+  workPaperRefDesign String?
   doneBy           String?
+  // Justificación obligatoria de N/A en papeles de trabajo (§5.16.2 d, p. 50)
+  naJustification  String?
+  // CGR G/CE-018 v2 — derivado al upsert via deriveDeficiencyType()
+  deficiencyType   DeficiencyType?
+  // CGR § 6.3 — 3 preguntas estructuradas de pruebas de cumplimiento
+  // { aplicaron: string, comoSeLlevaron: string, quienRealizo: string }
+  complianceTests  Json?
   createdAt        DateTime         @default(now())
   updatedAt        DateTime         @updatedAt
 
   instance         QuestionnaireInstance @relation(fields: [instanceId], references: [id])
   mainQuestion     MainQuestion          @relation(fields: [mainQuestionId], references: [id])
   subChecks        SubQuestionCheck[]
+  deficiencies     ControlDeficiency[]
 
   @@unique([instanceId, mainQuestionId])
+  @@index([mainQuestionId])
   @@map("question_responses")
 }
 
@@ -309,6 +491,7 @@ model SubQuestionCheck {
   subQuestion   SubQuestion      @relation(fields: [subQuestionId], references: [id])
 
   @@unique([responseId, subQuestionId])
+  @@index([subQuestionId])
   @@map("sub_question_checks")
 }
 
@@ -322,18 +505,63 @@ model Risk {
   probability         Int          // 1-5
   impact              Int          // 1-5
   riskLevel           RiskLevel
+  // CGR — naturaleza del riesgo (G/CE-018 v2 § 4)
+  nature              RiskNature   @default(INHERENTE)
   category            String?
   responsibleUserId   String?      @db.Uuid
   status              String       @default("ABIERTO")
+  // Ciclo COSO — origen del riesgo (manual vs derivado de deficiencia significativa)
+  origin              RiskOrigin   @default(MANUAL)
+  sourceDeficiencyId  String?      @db.Uuid
+  // COSO ERM comp 4 · Evaluación de riesgos — inherente↔residual (aditivo, nullable).
+  // probability/impact/riskLevel arriba quedan INTACTOS (evaluación inherente vigente).
+  inherentProbability Int?         // backfill = probability
+  inherentImpact      Int?         // backfill = impact
+  residualProbability Int?         // null hasta mitigar
+  residualImpact      Int?
+  residualLevel       RiskLevel?   // derivado de computeRiskLevel(residualP, residualI)
+  // COSO ERM comp 5 · Respuesta al riesgo
+  responseStrategy    RiskResponseStrategy?
+  // Vínculos ERM (opcionales) a objetivo y evento
+  objectiveId         String?      @db.Uuid
+  riskEventId         String?      @db.Uuid
+  version             Int          @default(0)
   createdAt           DateTime     @default(now())
   updatedAt           DateTime     @updatedAt
   deletedAt           DateTime?
 
-  project             AuditProject  @relation(fields: [projectId], references: [id])
-  component           CosoComponent @relation(fields: [componentId], references: [id])
+  project             AuditProject       @relation(fields: [projectId], references: [id])
+  component           CosoComponent      @relation(fields: [componentId], references: [id])
+  sourceDeficiency    ControlDeficiency? @relation("DeficiencyDerivedRisks", fields: [sourceDeficiencyId], references: [id])
+  objective           Objective?         @relation(fields: [objectiveId], references: [id])
+  riskEvent           RiskEvent?         @relation(fields: [riskEventId], references: [id])
   mitigationPlans     MitigationPlan[]
+  kris                KRI[]
 
+  @@index([projectId])
+  @@index([componentId])
+  @@index([responsibleUserId])
+  @@index([riskLevel])
+  @@index([status])
+  @@index([sourceDeficiencyId])
+  @@index([objectiveId])
+  @@index([riskEventId])
+  @@index([projectId, deletedAt])
+  @@index([projectId, riskLevel, deletedAt])
   @@map("risks")
+}
+
+// COSO ERM comp 5 · Respuesta al riesgo — 4 respuestas oficiales ERM 2004
+enum RiskResponseStrategy {
+  EVITAR
+  ACEPTAR
+  REDUCIR
+  COMPARTIR
+}
+
+enum RiskOrigin {
+  MANUAL
+  DERIVADO_DEFICIENCIA
 }
 
 model MitigationPlan {
@@ -349,6 +577,7 @@ model MitigationPlan {
 
   risk                  Risk     @relation(fields: [riskId], references: [id])
 
+  @@index([riskId])
   @@map("mitigation_plans")
 }
 
@@ -362,6 +591,8 @@ model KRI {
   formula     String
   unit        String?
   componentId String        @db.Uuid
+  // Ciclo COSO — KRI puede monitorear un riesgo concreto (opcional)
+  riskId      String?       @db.Uuid
   frequency   String        @default("MENSUAL")
   greenMax    Float
   yellowMax   Float
@@ -372,8 +603,14 @@ model KRI {
 
   project     AuditProject  @relation(fields: [projectId], references: [id])
   component   CosoComponent @relation(fields: [componentId], references: [id])
+  risk        Risk?         @relation(fields: [riskId], references: [id])
   history     KRIHistory[]
 
+  @@index([projectId])
+  @@index([componentId])
+  @@index([riskId])
+  @@index([isActive])
+  @@index([projectId, isActive, deletedAt])
   @@map("kris")
 }
 
@@ -386,8 +623,89 @@ model KRIHistory {
 
   kri          KRI       @relation(fields: [kriId], references: [id])
 
+  @@index([kriId])
+  @@index([calculatedAt])
   @@map("kri_history")
 }
+
+// ─── COSO ERM — Objetivos (comp 2) y Apetito (comp 1) ────────────────────────
+
+// Comp 2 · Establecimiento de objetivos — por proyecto de auditoría.
+model Objective {
+  id                 String            @id @default(uuid()) @db.Uuid
+  projectId          String            @db.Uuid
+  code               String?
+  title              String
+  description        String?
+  category           ObjectiveCategory
+  // Tolerancia: score residual máximo aceptable para riesgos del objetivo (1-25)
+  toleranceThreshold Int?
+  ownerUserId        String?           @db.Uuid
+  status             String            @default("ACTIVO")
+  version            Int               @default(0)
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+  deletedAt          DateTime?
+
+  project            AuditProject      @relation(fields: [projectId], references: [id])
+  riskEvents         RiskEvent[]
+  risks              Risk[]
+
+  @@index([projectId])
+  @@index([category])
+  @@index([projectId, deletedAt])
+  @@map("objectives")
+}
+
+// Comp 3 · Identificación de eventos — eventos que pueden afectar objetivos.
+model RiskEvent {
+  id          String     @id @default(uuid()) @db.Uuid
+  projectId   String     @db.Uuid
+  // Objetivo afectado (opcional). componentId: taxonomía IC opcional para tender puentes.
+  objectiveId String?    @db.Uuid
+  componentId String?    @db.Uuid
+  title       String
+  description String?
+  type        EventType
+  source      String?
+  status      String     @default("ABIERTO")
+  version     Int        @default(0)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  deletedAt   DateTime?
+
+  project     AuditProject @relation(fields: [projectId], references: [id])
+  objective   Objective?   @relation(fields: [objectiveId], references: [id])
+  risks       Risk[]
+
+  @@index([projectId])
+  @@index([objectiveId])
+  @@index([type])
+  @@index([projectId, deletedAt])
+  @@map("risk_events")
+}
+
+// Comp 1 · Ambiente interno — apetito al riesgo por entidad (Client) y categoría.
+model RiskAppetite {
+  id               String            @id @default(uuid()) @db.Uuid
+  clientId         String            @db.Uuid
+  category         ObjectiveCategory
+  level            AppetiteLevel
+  // Umbral de exposición máxima tolerada a nivel entidad (score 1-25)
+  maxExposureScore Int
+  statement        String?
+  version          Int               @default(0)
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  deletedAt        DateTime?
+
+  client           Client            @relation(fields: [clientId], references: [id])
+
+  @@index([clientId])
+  @@index([clientId, deletedAt])
+  @@map("risk_appetites")
+}
+
 
 // ─── Expert Engine ────────────────────────────────────────────────────────────
 
@@ -402,21 +720,33 @@ model MembershipFunctionConfig {
 
   factor     Factor   @relation(fields: [factorId], references: [id])
 
+  @@index([factorId])
   @@map("membership_function_configs")
 }
 
 model FuzzyRule {
-  id          String        @id @default(uuid()) @db.Uuid
-  componentId String        @db.Uuid
-  antecedents Json          // [{factorId, linguisticValue}]
-  consequent  Json          // {linguisticValue}
-  weight      Float         @default(1.0)
-  isActive    Boolean       @default(true)
-  createdAt   DateTime      @default(now())
-  updatedAt   DateTime      @updatedAt
+  id          String         @id @default(uuid()) @db.Uuid
+  // null = regla genérica de la base de conocimiento G/CE-018 (aplica a todo componente)
+  componentId String?        @db.Uuid
+  // Código estable de la regla en la base de conocimiento (ej. GCE-T4-01). null = regla manual/legacy
+  code        String?        @unique
+  // Cita a la fuente del conocimiento (G/CE-018 v2, página/tabla)
+  source      String?
+  // COMPONENTE (infiere nivel de un componente) | PCI (infiere nivel del Proceso de Control Interno)
+  scope       String         @default("COMPONENTE")
+  antecedents Json           // RuleNode tree grammar (o legacy [{factorId, linguisticValue}])
+  consequent  Json           // {linguisticValue}
+  weight      Float          @default(1.0)
+  isActive    Boolean        @default(true)
+  // true = el ADMIN modificó/desactivó la regla: la sincronización G/CE-018 no la pisa
+  adminOverride Boolean      @default(false)
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
 
-  component   CosoComponent @relation(fields: [componentId], references: [id])
+  component   CosoComponent? @relation(fields: [componentId], references: [id])
 
+  @@index([componentId])
+  @@index([isActive])
   @@map("fuzzy_rules")
 }
 
@@ -427,11 +757,167 @@ model ExpertDiagnosis {
   componentResults  Json
   overallAssessment String
   recommendations   Json
+  firingTrace       Json?
+  uncertainty       Json?
+  warnings          Json?
+  engineVersion     String?               @default("v1")
+  // CGR G/CE-018 v2 — CGRSystemResult serializado (motor oficial paralelo)
+  cgrEvaluation     Json?
+  // ISA 230 ¶15-16: los diagnósticos no se borran; al regenerar se marca el anterior como reemplazado
+  supersededAt      DateTime?
+  supersededReason  String?
+  // v3 — inferencia Mamdani a nivel Proceso de Control Interno (reglas scope=PCI)
+  pciResult         Json?
+  // v3 — foto de la memoria de trabajo (hechos iniciales + derivados con su regla/fuente)
+  workingMemory     Json?
   createdAt         DateTime              @default(now())
 
   instance          QuestionnaireInstance @relation(fields: [instanceId], references: [id])
 
+  @@index([instanceId])
+  @@index([instanceId, supersededAt])
   @@map("expert_diagnoses")
+}
+
+// CGR § 6.3 — procedimientos de muestreo aplicados a las pruebas de cumplimiento
+model SamplingProcedure {
+  id              String       @id @default(uuid()) @db.Uuid
+  instanceId      String       @db.Uuid
+  type            SamplingType
+  universo        Int          // tamaño población
+  muestra         Int          // tamaño muestra
+  criterio        String?      // texto descripción muestreo a criterio
+  confianza       Decimal?     @db.Decimal(5,2)  // % confianza muestreo estadístico
+  errorTolerable  Decimal?     @db.Decimal(5,2)  // % error tolerable
+  metodologia     String       // detalle aplicado
+  hallazgos       String?      // desvíos detectados
+  // §6.4.2 muestreo estadístico de atributos
+  riesgoAceptacion   Decimal?  @db.Decimal(5,2)   // % riesgo de aceptación incorrecta
+  desvioEsperado     Decimal?  @db.Decimal(5,2)   // % de desvío esperado
+  numeroDesvios      Int?
+  desvioMuestra      Decimal?  @db.Decimal(5,2)   // % de desvío de la muestra
+  limiteSuperior     Decimal?  @db.Decimal(5,2)   // % límite superior de desvío
+  conclusion         String?                      // ACEPTABLE | INACEPTABLE
+  mainQuestionId     String?   @db.Uuid           // control/atributo probado
+  version         Int          @default(0)       // optimistic locking
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  deletedAt       DateTime?
+
+  instance        QuestionnaireInstance @relation(fields: [instanceId], references: [id])
+
+  @@index([instanceId])
+  @@index([type])
+  @@index([instanceId, deletedAt])
+  @@map("sampling_procedures")
+}
+
+// G/CE-018 v2 § 7.2.2 d) — Informe Analítico: deficiencias con 4 atributos CGR
+model ControlDeficiency {
+  id                String                       @id @default(uuid()) @db.Uuid
+  instanceId        String                       @db.Uuid
+  responseId        String?                      @db.Uuid
+  componentId       String                       @db.Uuid
+  factorId          String?                      @db.Uuid
+
+  // Tabla Nº 5 — Tipo de deficiencia
+  deficiencyType    DeficiencyType
+
+  // Tabla Nº 6 — Nivel significatividad (derivado de CPO del componente)
+  significatividad  SignificatividadDeficiencia
+
+  // 4 atributos obligatorios CGR (G/CE-018 § 7.2.2 d)
+  titulo            String
+  condicion         String                       @default("")
+  criterio          String                       @default("")
+  causa             String                       @default("")
+  efecto            String                       @default("")
+
+  recomendacion     String?
+  // Numeración correlativa del informe analítico (Tabla Nº 7: H1…/R1…) por proyecto
+  numero            Int?
+  // §7.2.2 f) / Tabla Nº 7: comentarios de los servidores públicos y opinión de los responsables superiores
+  comentariosResponsables String?
+  opinionResponsables     String?
+  // Aceptación de la recomendación por la entidad (§7.2.2 f) y cronograma (§7.4)
+  recomendacionAceptada   Boolean?
+  fechaImplantacion       DateTime?
+
+  version           Int                          @default(0)  // optimistic locking
+  auditorId         String                       @db.Uuid
+  createdAt         DateTime                     @default(now())
+  updatedAt         DateTime                     @updatedAt
+  deletedAt         DateTime?
+
+  instance          QuestionnaireInstance        @relation(fields: [instanceId], references: [id])
+  response          QuestionResponse?            @relation(fields: [responseId], references: [id])
+  component         CosoComponent                @relation(fields: [componentId], references: [id])
+  factor            Factor?                      @relation(fields: [factorId], references: [id])
+  auditor           User                         @relation(fields: [auditorId], references: [id])
+  derivedRisks      Risk[]                       @relation("DeficiencyDerivedRisks")
+
+  @@index([instanceId])
+  @@index([componentId])
+  @@index([factorId])
+  @@index([deficiencyType])
+  @@index([significatividad])
+  @@index([instanceId, deletedAt])
+  @@map("control_deficiencies")
+}
+
+// Output MFs per component (overrides hardcoded defaults)
+model ComponentOutputMF {
+  id          String        @id @default(uuid()) @db.Uuid
+  componentId String        @db.Uuid
+  name        String        // "Deficiente" | "Aceptable" | "Satisfactorio"
+  type        String        // "triangular" | "trapezoidal" | "gaussian" | "bell" | "singleton"
+  parameters  Json          // [a, b, c] or [a, b, c, d] or [c, sigma] etc.
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  component   CosoComponent @relation(fields: [componentId], references: [id])
+
+  @@unique([componentId, name])
+  @@map("component_output_mfs")
+}
+
+// Per-component engine configuration (t-norm, defuzz method, aggregation)
+model FuzzyEngineConfig {
+  id                  String        @id @default(uuid()) @db.Uuid
+  componentId         String        @unique @db.Uuid
+  tNorm               String        @default("min")       // "min"|"product"|"lukasiewicz"
+  tConorm             String        @default("max")       // "max"|"bounded_sum"|"algebraic_sum"
+  defuzzMethod        String        @default("centroid")  // "centroid"|"mom"|"som"|"lom"|"bisector"|"weighted_avg"
+  aggregationOperator String        @default("owa")       // "owa"|"weighted_mean"|"min"|"max"
+  // CGR dual-engine config (G/CE-018 v2)
+  cgrBinaryThreshold  Int           @default(3)           // complianceScore >= threshold → 1
+  enableMamdani       Boolean       @default(true)
+  enableCGR           Boolean       @default(true)
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+
+  component           CosoComponent @relation(fields: [componentId], references: [id])
+
+  @@map("fuzzy_engine_configs")
+}
+
+// Rule-based recommendation engine (antecedent uses same tree grammar as FuzzyRule)
+model RecommendationRule {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String
+  scope       String                // "component" | "factor" | "global"
+  scopeId     String?  @db.Uuid    // componentId or factorId when scope != "global"
+  antecedents Json                  // RuleNode tree grammar
+  templateEs  String                // "Fortalecer ${componentName} (puntaje ${score})"
+  severity    String                // "critical" | "warning" | "info"
+  minMu       Float    @default(0.5)
+  // Cita a la fuente del conocimiento (G/CE-018 v2, página/tabla)
+  source      String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("recommendation_rules")
 }
 
 // ─── Notifications ────────────────────────────────────────────────────────────
@@ -448,6 +934,8 @@ model Notification {
 
   user      User     @relation(fields: [userId], references: [id])
 
+  @@index([userId, isRead])
+  @@index([userId, createdAt])
   @@map("notifications")
 }
 
@@ -481,6 +969,8 @@ model FileRecord {
 
   uploadedBy     User     @relation(fields: [uploadedById], references: [id])
 
+  @@index([entityType, entityId])
+  @@index([uploadedById])
   @@map("file_records")
 }
 
@@ -498,8 +988,31 @@ model AuditLog {
   metadata        Json?
   createdAt       DateTime    @default(now())
 
+  // ── Cadena de hashes (tamper-evidence) — solo en eventos encadenados ──
+  seq             BigInt?     @unique // posición monotónica en la cadena
+  prevHash        String?     // hash del eslabón anterior ('GENESIS' para el primero)
+  hash            String?     @unique // sha256(canonicalJSON(core) + prevHash)
+  chainVersion    Int         @default(1)
+
+  // ── Contexto enriquecido del actor/petición ──
+  actorName       String?     // denormalizado: no se cae si se borra el user
+  actorEmail      String?
+  actorRole       String?
+  userAgent       String?
+  sessionId       String?     @db.Uuid
+  requestId       String?     @db.Uuid
+  reason          String?     // justificación (obligatoria en aprobaciones/transiciones)
+
   user            User        @relation(fields: [userId], references: [id])
 
+  @@index([userId])
+  @@index([entityType, entityId])
+  @@index([action])
+  @@index([createdAt])
+  @@index([userId, createdAt])
+  @@index([entityType, entityId, createdAt])
+  @@index([seq])
+  @@index([actorEmail])
   @@map("audit_logs")
 }
 
@@ -519,6 +1032,9 @@ model WorkflowTransition {
   project     AuditProject?         @relation(fields: [projectId], references: [id])
   user        User                  @relation(fields: [userId], references: [id])
 
+  @@index([instanceId])
+  @@index([projectId])
+  @@index([userId])
   @@map("workflow_transitions")
 }
 
@@ -530,10 +1046,61 @@ model BackupRecord {
   filePath      String
   sizeBytes     Int
   status        String   @default("COMPLETED")
+  checksum      String?  // sha256 del archivo final (cifrado si aplica)
+  encrypted     Boolean  @default(false)
+  algorithm     String?  // 'x25519-aes256gcm' | null
   createdById   String   @db.Uuid
   createdAt     DateTime @default(now())
 
   createdBy     User     @relation(fields: [createdById], references: [id])
 
+  @@index([createdById])
+  @@index([createdAt])
   @@map("backup_records")
+}
+
+enum ReportScope {
+  PROJECT
+  PORTFOLIO
+}
+
+// Plantilla de reporte personalizado (constructor drag-drop). `layout` guarda el
+// array de widgets {id,type,metricKey,title,grid,options}. El mismo layout alimenta
+// la preview (recharts) y el render PDF (ECharts SSR) → una sola definición.
+model ReportTemplate {
+  id          String      @id @default(uuid()) @db.Uuid
+  name        String
+  description String?
+  scope       ReportScope @default(PROJECT)
+  layout      Json        // ReportWidget[]
+  ownerId     String      @db.Uuid
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  deletedAt   DateTime?
+
+  owner       User        @relation(fields: [ownerId], references: [id])
+
+  @@index([ownerId])
+  @@index([deletedAt])
+  @@map("report_templates")
+}
+
+// Historial/versionado de informes emitidos. Cada generación de un informe oficial
+// persiste el archivo + checksum → trazabilidad CGR (qué se entregó, cuándo, por quién).
+// projectId/generatedById se guardan como uuid sin FK (estilo log, igual que AuditLog).
+model ReportRecord {
+  id            String   @id @default(uuid()) @db.Uuid
+  projectId     String?  @db.Uuid // null para consolidados multi-proyecto
+  type          String   // cgr-executive, cgr-analytical, executive-summary, planilla-disenio, etc.
+  format        String   // pdf | xlsx
+  fileName      String
+  filePath      String
+  sizeBytes     Int
+  checksum      String   // sha256 del archivo
+  generatedById String   @db.Uuid
+  createdAt     DateTime @default(now())
+
+  @@index([projectId])
+  @@index([createdAt])
+  @@map("report_records")
 }

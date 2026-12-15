@@ -1,36 +1,228 @@
-import { useCallback, useEffect, useState } from 'react';
-import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { Check, Eye, EyeOff, Loader2, LogOut, Monitor, Smartphone, Trash2, X } from 'lucide-react';
-import { profileSchema, changePasswordSchema, type ProfileInput, type ChangePasswordInput } from '@lib/validators';
-import { api } from '@lib/api';
-import { useAuthStore } from '@stores/authStore';
 import { Button } from '@components/ui/button';
 import { Input } from '@components/ui/input';
 import { Label } from '@components/ui/label';
-import { cn } from '@lib/utils';
-import type { Session } from '../../types/index';
+import { PageHead } from '@components/ui/PageHead';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { api } from '@lib/api';
+import { blobErrorMessage, downloadFile } from '@lib/download';
+import { ROLE_LABELS } from '@lib/roles';
+import { toast, toastError } from '@lib/toast';
+import { resolveAvatarUrl } from '@lib/utils';
+import { type ProfileInput, profileSchema } from '@lib/validators';
+import { useAuthStore } from '@stores/authStore';
+import { Camera, Download, Loader2, Mail, Settings, ShieldCheck, ShieldOff } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { Link } from 'react-router-dom';
+import type { Role } from '../../types/index';
 
-const PASSWORD_RULES = [
-  { label: 'Mínimo 8 caracteres', test: (v: string) => v.length >= 8 },
-  { label: 'Al menos una mayúscula', test: (v: string) => /[A-Z]/.test(v) },
-  { label: 'Al menos una minúscula', test: (v: string) => /[a-z]/.test(v) },
-  { label: 'Al menos un número', test: (v: string) => /[0-9]/.test(v) },
-  { label: 'Al menos un carácter especial', test: (v: string) => /[^A-Za-z0-9]/.test(v) },
-];
+const ROLE_COLORS: Record<Role, { bg: string; color: string }> = {
+  ADMIN: { bg: 'rgb(27 58 92 / 0.12)', color: '#1B3A5C' },
+  GERENTE: { bg: 'rgb(232 168 56 / 0.28)', color: '#1B3A5C' },
+  SUPERVISOR: { bg: 'rgb(245 158 11 / 0.12)', color: 'var(--color-status-yellow)' },
+  AUDITOR: { bg: 'rgb(16 185 129 / 0.12)', color: 'var(--color-status-green)' },
+  CONSULTOR: { bg: 'rgb(100 116 139 / 0.12)', color: 'var(--color-status-slate)' },
+};
+
+function initialsOf(name: string) {
+  return name
+    .split(' ')
+    .slice(0, 2)
+    .map((w) => w[0] ?? '')
+    .join('')
+    .toUpperCase();
+}
+
+function SectionCard({
+  title,
+  sub,
+  children,
+  actions,
+}: {
+  title: string;
+  sub?: string;
+  children: React.ReactNode;
+  actions?: React.ReactNode;
+}) {
+  return (
+    <div
+      className="rounded-[var(--ds-radius-card,14px)] border bg-card p-6 space-y-4"
+      style={{ borderColor: 'var(--ds-border)', boxShadow: 'var(--ds-shadow-sm)' }}
+    >
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h2 className="text-[14px] font-semibold text-[var(--ds-fg)]">{title}</h2>
+          {sub && <p className="text-[12.5px] text-[var(--ds-fg-muted)]">{sub}</p>}
+        </div>
+        {actions}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function AlertBanner({ type, message }: { type: 'error' | 'success'; message: string }) {
+  const css =
+    type === 'error'
+      ? {
+          border: 'rgb(239 68 68 / 0.3)',
+          bg: 'rgb(239 68 68 / 0.06)',
+          color: 'var(--color-status-red)',
+        }
+      : {
+          border: 'rgb(16 185 129 / 0.3)',
+          bg: 'rgb(16 185 129 / 0.06)',
+          color: 'var(--color-status-green)',
+        };
+  return (
+    <div
+      className="rounded-lg border px-4 py-3 text-[13px]"
+      style={{ borderColor: css.border, background: css.bg, color: css.color }}
+      role="alert"
+    >
+      {message}
+    </div>
+  );
+}
 
 export default function ProfilePage() {
+  const { user, setUser } = useAuthStore();
+  const initials = initialsOf(user?.fullName ?? 'U');
+  const roleCSS = user?.role ? ROLE_COLORS[user.role] : null;
+  const memberSince = user?.createdAt
+    ? new Date(user.createdAt).toLocaleDateString('es-BO', { month: 'long', year: 'numeric' })
+    : null;
+
+  const avatarInputRef = useRef<HTMLInputElement>(null);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
+  const [avatarSuccess, setAvatarSuccess] = useState(false);
+  const [avatarImgError, setAvatarImgError] = useState(false);
+
+  const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = '';
+    setAvatarError(null);
+    setAvatarSuccess(false);
+    setAvatarImgError(false);
+    setUploadingAvatar(true);
+    try {
+      const form = new FormData();
+      form.append('avatar', file);
+      const res = await api.post('/users/me/avatar', form, {
+        headers: { 'Content-Type': undefined },
+      });
+      if (res.data.data) {
+        setUser(res.data.data);
+        setAvatarSuccess(true);
+        toast.success('Foto de perfil actualizada');
+        setTimeout(() => setAvatarSuccess(false), 3000);
+      }
+    } catch (err) {
+      const resp = err as { response?: { data?: { message?: string } } };
+      const msg = resp.response?.data?.message ?? 'Error al subir el avatar';
+      setAvatarError(msg);
+      toast.error(msg);
+    } finally {
+      setUploadingAvatar(false);
+    }
+  };
+
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-foreground">Mi Perfil</h1>
-        <p className="text-sm text-muted-foreground">
-          Administre su información personal, contraseña y sesiones activas
-        </p>
+    <div className="space-y-6">
+      <PageHead title="Mi Perfil" sub="Administre su información personal y seguridad" />
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        {/* Avatar card */}
+        <div className="lg:col-span-4">
+          <div
+            className="rounded-[var(--ds-radius-card,14px)] border bg-card p-6 flex flex-col items-center text-center gap-4"
+            style={{ borderColor: 'var(--ds-border)', boxShadow: 'var(--ds-shadow-sm)' }}
+          >
+            <div className="relative">
+              {user?.avatarUrl && !avatarImgError ? (
+                <img
+                  src={resolveAvatarUrl(user.avatarUrl)}
+                  alt={user.fullName}
+                  className="size-[84px] rounded-full object-cover shrink-0"
+                  onError={() => setAvatarImgError(true)}
+                />
+              ) : (
+                <div
+                  className="size-[84px] rounded-full flex items-center justify-center text-[28px] font-bold text-white shrink-0"
+                  style={{ background: 'var(--ds-primary)' }}
+                >
+                  {initials}
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => avatarInputRef.current?.click()}
+                disabled={uploadingAvatar}
+                title="Cambiar foto"
+                aria-label="Cambiar foto de perfil"
+                className="absolute inset-0 flex items-center justify-center rounded-full bg-black/40 opacity-0 hover:opacity-100 transition-opacity disabled:cursor-wait"
+              >
+                {uploadingAvatar ? (
+                  <Loader2 className="size-5 animate-spin text-white" />
+                ) : (
+                  <Camera className="size-5 text-white" />
+                )}
+              </button>
+              <input
+                ref={avatarInputRef}
+                type="file"
+                aria-label="Seleccionar foto de perfil"
+                accept="image/jpeg,image/png,image/webp,image/gif"
+                className="hidden"
+                onChange={handleAvatarChange}
+              />
+            </div>
+            {avatarError && (
+              <p className="text-[11.5px] text-[var(--color-status-red)]">{avatarError}</p>
+            )}
+            {avatarSuccess && (
+              <p className="text-[11.5px] text-[var(--color-status-green)]">
+                Foto actualizada correctamente
+              </p>
+            )}
+            {avatarImgError && (
+              <p className="text-[11.5px] text-[var(--color-status-yellow)]">
+                No se pudo cargar la imagen guardada
+              </p>
+            )}
+            <div>
+              <div className="text-[15px] font-semibold text-[var(--ds-fg)]">{user?.fullName}</div>
+              <div className="mt-0.5 text-[12.5px] text-[var(--ds-fg-muted)]">{user?.email}</div>
+            </div>
+            {roleCSS && user?.role && (
+              <span
+                className="inline-flex items-center rounded-full px-3 py-1 text-[12px] font-medium"
+                style={{ background: roleCSS.bg, color: roleCSS.color }}
+              >
+                {ROLE_LABELS[user.role]}
+              </span>
+            )}
+            {memberSince && (
+              <div className="text-[11.5px] text-[var(--ds-fg-subtle)]">
+                Miembro desde {memberSince}
+              </div>
+            )}
+            <p className="text-[11px] text-[var(--ds-fg-subtle)]">
+              Haz clic en la foto para cambiarla
+            </p>
+          </div>
+        </div>
+
+        {/* Sections */}
+        <div className="lg:col-span-8 space-y-5">
+          <ProfileSection />
+          <EmailVerificationSection />
+          <SecurityLinkSection />
+          <DataExportSection />
+        </div>
       </div>
-      <ProfileSection />
-      <ChangePasswordSection />
-      <SessionsSection />
     </div>
   );
 }
@@ -41,135 +233,217 @@ function ProfileSection() {
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const { register, handleSubmit, formState: { errors: fieldErrors, isDirty } } = useForm<ProfileInput>({
+  const {
+    register,
+    handleSubmit,
+    formState: { errors: fieldErrors, isDirty },
+  } = useForm<ProfileInput>({
     resolver: zodResolver(profileSchema),
     defaultValues: { fullName: user?.fullName ?? '', avatarUrl: user?.avatarUrl ?? '' },
   });
 
   const onSubmit = async (data: ProfileInput) => {
-    setError(null); setSuccess(false); setIsLoading(true);
+    setError(null);
+    setSuccess(false);
+    setIsLoading(true);
     try {
-      const res = await api.put('/users/me', { fullName: data.fullName, avatarUrl: data.avatarUrl || undefined });
+      const res = await api.put('/users/me', { fullName: data.fullName });
       setUser(res.data.data);
       setSuccess(true);
+      toast.success('Perfil actualizado');
       setTimeout(() => setSuccess(false), 3000);
     } catch (err) {
       const resp = err as { response?: { data?: { message?: string } } };
-      setError(resp.response?.data?.message ?? 'Error al actualizar el perfil');
-    } finally { setIsLoading(false); }
+      const msg = resp.response?.data?.message ?? 'Error al actualizar el perfil';
+      setError(msg);
+      toastError(err, msg);
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
-    <div className="rounded-lg border border-border bg-card p-6 space-y-4">
-      <div><h2 className="text-lg font-semibold">Información Personal</h2><p className="text-sm text-muted-foreground">Actualice su nombre y foto de perfil</p></div>
-      {error && <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
-      {success && <div className="rounded-md border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-700">Perfil actualizado correctamente</div>}
+    <SectionCard title="Información Personal" sub="Actualice su nombre de perfil">
+      {error && <AlertBanner type="error" message={error} />}
+      {success && <AlertBanner type="success" message="Perfil actualizado correctamente" />}
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-        <div className="space-y-2"><Label htmlFor="email">Correo electrónico</Label><Input id="email" type="email" value={user?.email ?? ''} disabled /><p className="text-xs text-muted-foreground">El correo electrónico no puede ser modificado</p></div>
-        <div className="space-y-2"><Label htmlFor="fullName">Nombre completo</Label><Input id="fullName" placeholder="Nombre completo" aria-invalid={!!fieldErrors.fullName} {...register('fullName')} />{fieldErrors.fullName && <p className="text-xs text-red-600">{fieldErrors.fullName.message}</p>}</div>
-        <div className="space-y-2"><Label htmlFor="avatarUrl">URL de avatar</Label><Input id="avatarUrl" type="url" placeholder="https://ejemplo.com/avatar.jpg" {...register('avatarUrl')} />{fieldErrors.avatarUrl && <p className="text-xs text-red-600">{fieldErrors.avatarUrl.message}</p>}</div>
-        <div className="flex justify-end"><Button type="submit" disabled={isLoading || !isDirty} className="bg-[#1B3A5C] text-white hover:bg-[#1B3A5C]/90">{isLoading && <Loader2 className="size-4 animate-spin" />}Guardar cambios</Button></div>
+        <div className="space-y-1.5">
+          <Label htmlFor="email">Correo electrónico</Label>
+          <Input id="email" type="email" value={user?.email ?? ''} disabled />
+          <p className="text-[11.5px] text-[var(--ds-fg-muted)]">
+            El correo electrónico no puede ser modificado
+          </p>
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="fullName">Nombre completo</Label>
+          <Input
+            id="fullName"
+            placeholder="Nombre completo"
+            aria-invalid={!!fieldErrors.fullName}
+            {...register('fullName')}
+          />
+          {fieldErrors.fullName && (
+            <p className="text-xs text-red-600">{fieldErrors.fullName.message}</p>
+          )}
+        </div>
+        <div className="flex justify-end">
+          <Button
+            type="submit"
+            disabled={isLoading || !isDirty}
+            className="text-white hover:opacity-90"
+            style={{ background: 'var(--ds-primary)' }}
+          >
+            {isLoading && <Loader2 className="size-4 animate-spin" />}
+            Guardar cambios
+          </Button>
+        </div>
       </form>
-    </div>
+    </SectionCard>
   );
 }
 
-function ChangePasswordSection() {
-  const [showCurrent, setShowCurrent] = useState(false);
-  const [showNew, setShowNew] = useState(false);
+function EmailVerificationSection() {
+  const { user } = useAuthStore();
   const [isLoading, setIsLoading] = useState(false);
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const { register, handleSubmit, watch, reset, formState: { errors: fieldErrors } } = useForm<ChangePasswordInput>({
-    resolver: zodResolver(changePasswordSchema),
-    defaultValues: { currentPassword: '', newPassword: '', confirmPassword: '' },
-  });
+  if (user?.emailVerified) {
+    return (
+      <SectionCard title="Correo electrónico" sub="Estado de verificación">
+        <div
+          className="flex items-center gap-3 rounded-lg border p-4"
+          style={{ borderColor: 'rgb(16 185 129 / 0.3)', background: 'rgb(16 185 129 / 0.06)' }}
+        >
+          <ShieldCheck className="size-5 text-[var(--color-status-green)]" />
+          <div>
+            <p className="text-[13px] font-medium text-[var(--ds-fg)]">Correo verificado</p>
+            <p className="text-[11.5px] text-[var(--ds-fg-muted)]">
+              Tu correo {user.email} fue verificado correctamente
+            </p>
+          </div>
+        </div>
+      </SectionCard>
+    );
+  }
 
-  const newPwd = watch('newPassword');
-
-  const onSubmit = async (data: ChangePasswordInput) => {
-    setError(null); setSuccess(false); setIsLoading(true);
+  const resend = async () => {
+    setError(null);
+    setSuccess(false);
+    setIsLoading(true);
     try {
-      await api.put('/auth/change-password', { currentPassword: data.currentPassword, newPassword: data.newPassword });
-      setSuccess(true); reset();
-      setTimeout(() => setSuccess(false), 3000);
+      await api.post('/auth/resend-verification');
+      setSuccess(true);
+      toast.success('Correo de verificación enviado');
     } catch (err) {
       const resp = err as { response?: { data?: { message?: string } } };
-      setError(resp.response?.data?.message ?? 'Error al cambiar la contraseña');
-    } finally { setIsLoading(false); }
+      const msg = resp.response?.data?.message ?? 'Error al enviar el correo de verificación';
+      setError(msg);
+      toastError(err, msg);
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
-    <div className="rounded-lg border border-border bg-card p-6 space-y-4">
-      <div><h2 className="text-lg font-semibold">Cambiar Contraseña</h2><p className="text-sm text-muted-foreground">Se requiere la contraseña actual como verificación</p></div>
-      {error && <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
-      {success && <div className="rounded-md border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-700">Contraseña actualizada correctamente</div>}
-      <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-        <div className="space-y-2"><Label htmlFor="currentPassword">Contraseña actual</Label><div className="relative"><Input id="currentPassword" type={showCurrent ? 'text' : 'password'} placeholder="••••••••" autoComplete="current-password" {...register('currentPassword')} /><button type="button" className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground" onClick={() => setShowCurrent(v => !v)} aria-label={showCurrent ? 'Ocultar' : 'Mostrar'}>{showCurrent ? <EyeOff className="size-4" /> : <Eye className="size-4" />}</button></div>{fieldErrors.currentPassword && <p className="text-xs text-red-600">{fieldErrors.currentPassword.message}</p>}</div>
-        <div className="space-y-2"><Label htmlFor="newPassword">Nueva contraseña</Label><div className="relative"><Input id="newPassword" type={showNew ? 'text' : 'password'} placeholder="••••••••" autoComplete="new-password" {...register('newPassword')} /><button type="button" className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground" onClick={() => setShowNew(v => !v)} aria-label={showNew ? 'Ocultar' : 'Mostrar'}>{showNew ? <EyeOff className="size-4" /> : <Eye className="size-4" />}</button></div>{fieldErrors.newPassword && <p className="text-xs text-red-600">{fieldErrors.newPassword.message}</p>}</div>
-        <ul className="space-y-1">{PASSWORD_RULES.map(r => { const ok = r.test(newPwd); return <li key={r.label} className={cn('flex items-center gap-2 text-xs', ok ? 'text-green-600' : 'text-muted-foreground')}>{ok ? <Check className="size-3" /> : <X className="size-3" />}{r.label}</li>; })}</ul>
-        <div className="space-y-2"><Label htmlFor="confirmPassword">Confirmar nueva contraseña</Label><Input id="confirmPassword" type="password" placeholder="••••••••" autoComplete="new-password" {...register('confirmPassword')} />{fieldErrors.confirmPassword && <p className="text-xs text-red-600">{fieldErrors.confirmPassword.message}</p>}</div>
-        <div className="flex justify-end"><Button type="submit" disabled={isLoading} className="bg-[#1B3A5C] text-white hover:bg-[#1B3A5C]/90">{isLoading && <Loader2 className="size-4 animate-spin" />}Cambiar contraseña</Button></div>
-      </form>
-    </div>
+    <SectionCard title="Correo electrónico" sub="Verifica tu correo para asegurar el acceso">
+      {error && <AlertBanner type="error" message={error} />}
+      {success && (
+        <AlertBanner
+          type="success"
+          message="Correo de verificación enviado. Revisa tu bandeja de entrada"
+        />
+      )}
+      <div
+        className="flex items-center justify-between gap-3 rounded-lg border p-4"
+        style={{ borderColor: 'rgb(245 158 11 / 0.3)', background: 'rgb(245 158 11 / 0.06)' }}
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <Mail className="size-5 shrink-0 text-[var(--color-status-yellow)]" />
+          <div className="min-w-0">
+            <p className="text-[13px] font-medium text-[var(--ds-fg)]">Correo no verificado</p>
+            <p className="text-[11.5px] text-[var(--ds-fg-muted)] truncate">{user?.email}</p>
+          </div>
+        </div>
+        <Button size="sm" disabled={isLoading} onClick={resend}>
+          {isLoading && <Loader2 className="size-4 animate-spin" />}
+          Reenviar correo
+        </Button>
+      </div>
+    </SectionCard>
   );
 }
 
-function SessionsSection() {
-  const [sessions, setSessions] = useState<Session[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [revoking, setRevoking] = useState<string | null>(null);
-  const [revokingAll, setRevokingAll] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+/** Seguridad (contraseña, 2FA, sesiones) vive en Configuración: aquí solo un acceso. */
+function SecurityLinkSection() {
+  const { user } = useAuthStore();
+  return (
+    <SectionCard
+      title="Seguridad de la cuenta"
+      sub="Contraseña, autenticación de dos factores y sesiones activas"
+    >
+      <div
+        className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-4"
+        style={{ borderColor: 'var(--ds-border)', background: 'var(--ds-bg-sunken)' }}
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          {user?.totpEnabled ? (
+            <ShieldCheck className="size-5 shrink-0 text-[var(--color-status-green)]" />
+          ) : (
+            <ShieldOff className="size-5 shrink-0 text-[var(--ds-fg-muted)]" />
+          )}
+          <p className="text-[12.5px] text-[var(--ds-fg-muted)]">
+            {user?.totpEnabled ? '2FA activada.' : '2FA desactivada.'} Gestiona tu contraseña, 2FA y
+            sesiones desde Configuración.
+          </p>
+        </div>
+        <Link
+          to="/settings"
+          className="inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-[13px] font-medium text-white hover:opacity-90"
+          style={{ background: 'var(--ds-primary)' }}
+        >
+          <Settings className="size-4" />
+          Ir a Configuración
+        </Link>
+      </div>
+    </SectionCard>
+  );
+}
 
-  const fetchSessions = useCallback(async () => {
-    setIsLoading(true); setError(null);
-    try { const res = await api.get('/auth/sessions'); setSessions(res.data.data ?? []); }
-    catch { setError('Error al cargar las sesiones activas'); }
-    finally { setIsLoading(false); }
-  }, []);
+/** GET /users/me/export — derecho de acceso: descarga JSON con los datos personales. */
+function DataExportSection() {
+  const [isLoading, setIsLoading] = useState(false);
 
-  useEffect(() => { fetchSessions(); }, [fetchSessions]);
-
-  const revokeSession = async (id: string) => {
-    setRevoking(id);
-    try { await api.delete(`/auth/sessions/${id}`); setSessions(p => p.filter(s => s.id !== id)); }
-    catch { setError('Error al cerrar la sesión'); }
-    finally { setRevoking(null); }
+  const exportData = async () => {
+    setIsLoading(true);
+    try {
+      await downloadFile(
+        '/users/me/export',
+        `mis-datos-${new Date().toISOString().slice(0, 10)}.json`,
+      );
+      toast.success('Exportación de datos descargada');
+    } catch (err) {
+      toast.error(await blobErrorMessage(err, 'Error al exportar tus datos'));
+    } finally {
+      setIsLoading(false);
+    }
   };
-
-  const revokeAll = async () => {
-    setRevokingAll(true);
-    try { await api.delete('/auth/sessions'); setSessions(p => p.filter(s => s.isCurrent)); }
-    catch { setError('Error al cerrar las sesiones'); }
-    finally { setRevokingAll(false); }
-  };
-
-  const others = sessions.filter(s => !s.isCurrent);
 
   return (
-    <div className="rounded-lg border border-border bg-card p-6 space-y-4">
-      <div className="flex items-center justify-between">
-        <div><h2 className="text-lg font-semibold">Sesiones Activas</h2><p className="text-sm text-muted-foreground">Dispositivos con sesión iniciada</p></div>
-        {others.length > 0 && <Button variant="destructive" size="sm" disabled={revokingAll} onClick={revokeAll}>{revokingAll ? <Loader2 className="size-4 animate-spin" /> : <LogOut className="size-4" />}Cerrar todas las demás</Button>}
+    <SectionCard title="Mis datos" sub="Descarga una copia de tus datos personales en formato JSON">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-[12.5px] text-[var(--ds-fg-muted)]">
+          Incluye tu perfil y la actividad asociada a tu cuenta (derecho de acceso).
+        </p>
+        <Button size="sm" variant="outline" disabled={isLoading} onClick={exportData}>
+          {isLoading ? (
+            <Loader2 className="size-4 animate-spin" />
+          ) : (
+            <Download className="size-4" />
+          )}
+          Exportar mis datos
+        </Button>
       </div>
-      {error && <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
-      {isLoading ? <div className="flex justify-center py-8"><Loader2 className="size-6 animate-spin text-muted-foreground" /></div> : sessions.length === 0 ? <p className="py-4 text-center text-sm text-muted-foreground">No se encontraron sesiones activas</p> : (
-        <div className="space-y-3">{sessions.map(s => (
-          <div key={s.id} className={cn('flex items-center justify-between rounded-lg border p-4', s.isCurrent && 'border-[#E8A838]/50 bg-[#E8A838]/5')}>
-            <div className="flex items-center gap-3">
-              <div className="flex size-10 items-center justify-center rounded-full bg-muted">{s.device?.toLowerCase().includes('mobile') ? <Smartphone className="size-5 text-muted-foreground" /> : <Monitor className="size-5 text-muted-foreground" />}</div>
-              <div>
-                <p className="text-sm font-medium text-foreground">{s.browser || 'Navegador desconocido'}{s.isCurrent && <span className="ml-2 rounded-full bg-[#E8A838]/20 px-2 py-0.5 text-xs font-medium text-[#E8A838]">Sesión actual</span>}</p>
-                <p className="text-xs text-muted-foreground">{s.device || 'Dispositivo desconocido'} · IP: {s.ipAddress || '—'}</p>
-                <p className="text-xs text-muted-foreground">Última actividad: {s.lastActivity ? new Date(s.lastActivity).toLocaleString('es-BO') : '—'}</p>
-              </div>
-            </div>
-            {!s.isCurrent && <Button variant="ghost" size="icon-sm" disabled={revoking === s.id} onClick={() => revokeSession(s.id)} aria-label="Cerrar sesión">{revoking === s.id ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4 text-red-500" />}</Button>}
-          </div>
-        ))}</div>
-      )}
-    </div>
+    </SectionCard>
   );
 }
