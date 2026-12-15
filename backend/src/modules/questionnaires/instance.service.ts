@@ -1297,7 +1297,7 @@ export class InstanceService {
 
   private async _autoDiagnose(instanceId: string, userId: string): Promise<void> {
     try {
-      await expertService.computeDiagnosis(instanceId, userId);
+      await expertService.computeDiagnosis(instanceId, userId, { cierreAprobacion: true });
       logger.info('auto-diagnose: computed', { instanceId });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);

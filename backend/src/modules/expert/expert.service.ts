@@ -264,14 +264,37 @@ export class ExpertService {
     await assertProjectAccess(inst.projectId, userId, role);
   }
 
-  async computeDiagnosis(instanceId: string, userId: string) {
+  /**
+   * ¿La aprobación vigente ya tiene su diagnóstico de cierre? Es decir, hay un diagnóstico
+   * vigente posterior a la última transición a APROBADO.
+   */
+  private async tieneDiagnosticoDeCierre(instanceId: string): Promise<boolean> {
+    const aprobacion = await prisma.workflowTransition.findFirst({
+      where: { instanceId, toStatus: 'APROBADO' },
+      orderBy: { createdAt: 'desc' },
+      select: { createdAt: true },
+    });
+    const vigente = await prisma.expertDiagnosis.findFirst({
+      where: { instanceId, supersededAt: null, ...(aprobacion && { createdAt: { gte: aprobacion.createdAt } }) },
+      select: { id: true },
+    });
+    return vigente !== null;
+  }
+
+  /**
+   * `cierreAprobacion`: diagnóstico que dispara la propia aprobación (worker / fallback inline).
+   * Es el único permitido con la instancia APROBADO y solo una vez por aprobación: refleja las
+   * respuestas ya bloqueadas. Nunca se expone por HTTP.
+   */
+  async computeDiagnosis(instanceId: string, userId: string, opts: { cierreAprobacion?: boolean } = {}) {
     // Política (ISA 230 ¶16, NAG 224): instancia APROBADO = papeles de trabajo cerrados
     const estado = await prisma.questionnaireInstance.findFirst({
       where: { id: instanceId, deletedAt: null },
       select: { status: true, projectId: true },
     });
     if (!estado) throw AppError.notFound('Instancia no encontrada');
-    if (estado.status === 'APROBADO') {
+    const esCierre = estado.status === 'APROBADO' && opts.cierreAprobacion === true;
+    if (estado.status === 'APROBADO' && (!esCierre || (await this.tieneDiagnosticoDeCierre(instanceId)))) {
       throw AppError.badRequest('La instancia está aprobada: su diagnóstico no puede regenerarse. Reabra la instancia (con motivo) para modificarlo.');
     }
     const { pipelineInput, cgrInput, enableCGRAny } = await this.loadInstance(instanceId);
@@ -301,7 +324,10 @@ export class ExpertService {
     const diagnosis = await prisma.$transaction(async (tx) => {
       await tx.expertDiagnosis.updateMany({
         where: { instanceId, supersededAt: null },
-        data: { supersededAt: new Date(), supersededReason: 'Regenerado' },
+        data: {
+          supersededAt: new Date(),
+          supersededReason: esCierre ? 'Diagnóstico de cierre al aprobar' : 'Regenerado',
+        },
       });
       const created = await tx.expertDiagnosis.create({
         data: {

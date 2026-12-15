@@ -265,7 +265,7 @@ Vive en [backend/src/modules/expert/](backend/src/modules/expert/). **El experto
 - **Memoria de trabajo** ([engine/working-memory.ts](backend/src/modules/expert/engine/working-memory.ts)): foto en `ExpertDiagnosis.workingMemory`.
 - **Políticas** (ISA 230 ¶15-16):
   - Los diagnósticos se versionan (`supersededAt`), nunca se borran.
-  - Instancia `APROBADO` → no se puede re-diagnosticar (400).
+  - Instancia `APROBADO` → no se puede re-diagnosticar (400). Única excepción: el diagnóstico de cierre que dispara la propia aprobación (`cierreAprobacion`, worker BullMQ), uno por aprobación y nunca por HTTP.
   - `/expert/*` exige acceso al proyecto (`assertInstanceAccess`).
   - Sensibilidad validada con Zod.
 - **Sin datos** (VO = 0): `linguistic: null`, `nivelCGR: 'Sin datos'`; el motor CGR marca `sinDatos: true`. Nunca se muestra como "Eficaz".

@@ -156,7 +156,7 @@ describe('InstanceService', () => {
       // Esperar varios ticks para que: dynamic import + enqueue fail + fallback ejecute.
       for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
 
-      expect(expertService.computeDiagnosis).toHaveBeenCalledWith('inst-1', 'user-1');
+      expect(expertService.computeDiagnosis).toHaveBeenCalledWith('inst-1', 'user-1', { cierreAprobacion: true });
     });
   });
 

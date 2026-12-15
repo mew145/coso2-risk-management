@@ -66,7 +66,7 @@ export function startDiagnoseWorker(): Worker<DiagnoseJobData> {
 
       // Import dinámico para evitar ciclo con instance.service que importa este queue
       const { expertService } = await import('../modules/expert/expert.service.js');
-      await expertService.computeDiagnosis(instanceId, userId);
+      await expertService.computeDiagnosis(instanceId, userId, { cierreAprobacion: true });
 
       logger.info('diagnose-worker: done', { jobId: job.id, instanceId });
     },
