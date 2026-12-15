@@ -1,4 +1,4 @@
-import { test, expect, ADMIN_EMAIL, ADMIN_PASSWORD } from './fixtures';
+import { test, expect, ADMIN_EMAIL, ADMIN_PASSWORD, loginAsAdmin } from './fixtures';
 
 test.describe('Auth flow', () => {
   test('login con credenciales válidas redirige a dashboard', async ({ page }) => {
@@ -40,9 +40,24 @@ test.describe('Auth flow', () => {
     await page.getByRole('button', { name: /iniciar sesión|ingresar/i }).click();
     await page.waitForURL(/\/dashboard/);
 
-    // Clear localStorage to simulate logout
-    await page.evaluate(() => localStorage.clear());
+    await page.getByRole('button', { name: 'Cerrar sesión' }).click();
+    await expect(page).toHaveURL(/\/login/);
+
+    // La sesión no se recupera volviendo a una página protegida
     await page.goto('/dashboard');
     await expect(page).toHaveURL(/\/login/);
+  });
+
+  test('una sesión guardada sin perfil lo recupera al recargar (menú y acciones visibles)', async ({ page }) => {
+    await loginAsAdmin(page);
+    // Estado que dejaba recargar la página antes de que respondiera /users/me
+    await page.evaluate(() => {
+      const raw = JSON.parse(localStorage.getItem('auth-storage') ?? '{}');
+      raw.state.user = null;
+      localStorage.setItem('auth-storage', JSON.stringify(raw));
+    });
+    await page.goto('/risks');
+    await expect(page.locator('aside').getByRole('link', { name: /proyectos/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /nuevo riesgo/i })).toBeVisible();
   });
 });

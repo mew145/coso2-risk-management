@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures';
+import { test, expect, selectFirstReportProject } from './fixtures';
 
 test.describe('Reportes', () => {
   test('página de reportes carga, muestra placeholder sin proyecto', async ({ loggedPage: page }) => {
@@ -9,15 +9,9 @@ test.describe('Reportes', () => {
   });
 
   test('al seleccionar proyecto, muestra cards de descarga', async ({ loggedPage: page }) => {
-    await page.goto('/reportes');
+    await selectFirstReportProject(page);
 
-    // Seleccionar primer proyecto disponible
-    const projectSelect = page.locator('select').first();
-    const options = await projectSelect.locator('option').count();
-    test.skip(options < 2, 'No hay proyectos seed disponibles');
-    await projectSelect.selectOption({ index: 1 });
-
-    // Aparecen secciones: Diagnósticos, Riesgos, Resumen Ejecutivo
-    await expect(page.getByText(/diagnóstico|riesgos del proyecto|resumen ejecutivo/i).first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText('Resumen Ejecutivo').first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText('Riesgos (Excel)').first()).toBeVisible();
   });
 });
