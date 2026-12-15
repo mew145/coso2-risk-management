@@ -168,13 +168,13 @@ jobs:
         with:
           fetch-depth: 0  # full history for trufflehog
 
-      # Capa 1: TruffleHog scan diferencial PR (verificados = bloqueante). Tag fijo (no @main).
+      # Capa 1: TruffleHog (verificados = bloqueante). Tag fijo (no @main).
+      # Sin base/head: la action elige el rango según el evento (PR: base..head; push: before..after;
+      # schedule/manual: historial completo). Con base=main fijo, todo push a main fallaba (BASE == HEAD).
       - name: TruffleHog — scan for leaked secrets
         uses: trufflesecurity/trufflehog@v3.99.8
         with:
           path: ./
-          base: ${{ github.event.repository.default_branch }}
-          head: HEAD
           extra_args: --only-verified   # la action ya agrega --fail
 
       # Capa 2: bloquear si alguien commitea .env / archivos sensibles
