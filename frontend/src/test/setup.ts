@@ -7,6 +7,26 @@ afterEach(() => {
   cleanup();
 });
 
+// localStorage en memoria: Node 25 define un global incompleto que tapa al de jsdom.
+const storage = new Map<string, string>();
+const memoryStorage: Storage = {
+  get length() {
+    return storage.size;
+  },
+  clear: () => storage.clear(),
+  getItem: (k) => storage.get(k) ?? null,
+  key: (i) => [...storage.keys()][i] ?? null,
+  removeItem: (k) => {
+    storage.delete(k);
+  },
+  setItem: (k, v) => {
+    storage.set(k, String(v));
+  },
+};
+for (const target of [globalThis, window]) {
+  Object.defineProperty(target, 'localStorage', { configurable: true, value: memoryStorage });
+}
+
 // Mock matchMedia (recharts y algunos componentes lo usan)
 Object.defineProperty(window, 'matchMedia', {
   writable: true,

@@ -44,18 +44,22 @@ export const useAuthStore = create<AuthState>()(
         if (totpCode) payload.totpCode = totpCode;
         const { data } = await api.post('/auth/login', payload);
         const { accessToken, refreshToken } = data.data;
-        // Evita que RoleGuard lea el usuario de una sesión anterior mientras llega /users/me
-        set({ user: null });
-        get().setTokens(accessToken, refreshToken);
 
+        // El perfil se pide ANTES de dar la sesión por iniciada: setTokens pone
+        // isAuthenticated y redirige; si la página se recargaba antes de llegar
+        // /users/me quedaba una sesión persistida sin perfil (sin menú ni acciones).
+        let user: User | null = null;
         try {
           const meRes = await api.get('/users/me', {
             headers: { Authorization: `Bearer ${accessToken}` },
+            timeout: 10_000,
           });
-          set({ user: meRes.data.data });
+          user = meRes.data.data ?? null;
         } catch {
-          // If fetching user profile fails, still authenticated but user data missing
+          // Sesión válida sin perfil: ProfileGate lo vuelve a pedir al entrar.
         }
+        set({ user });
+        get().setTokens(accessToken, refreshToken);
 
         connectSocket();
       },

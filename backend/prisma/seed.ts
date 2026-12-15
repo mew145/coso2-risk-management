@@ -1308,7 +1308,7 @@ async function seedAdditionalProjects(adminId: string) {
   const FORMS_FOR_EXTRA = ['F-6209', 'F-6210', 'F-6211'];
 
   let projCount = 0, instCount = 0;
-  const newInstanceIds: string[] = [];
+  let diag = 0;
 
   for (let ci = 0; ci < clients.length; ci++) {
     const client = clients[ci]!;
@@ -1358,6 +1358,10 @@ async function seedAdditionalProjects(adminId: string) {
         instCount++;
         await seedResponsesForInstance(inst.id, tmpl.id, quality, auditor.fullName);
 
+        // Diagnosticar ANTES de aprobar: una instancia APROBADO ya no admite diagnóstico.
+        // FORMS_FOR_EXTRA empieza por F-6209, así el Ambiente de Control ya está disponible.
+        if (await runExpertDiagnosisForInstance(inst.id, adminId)) diag++;
+
         // Estado final coherente: APROBADO/EN_REVISION/CERRADO → aprobar la instancia
         if (status === 'APROBADO' || status === 'CERRADO') {
           await prisma.questionnaireInstance.update({ where: { id: inst.id }, data: { status: 'APROBADO' } });
@@ -1374,7 +1378,6 @@ async function seedAdditionalProjects(adminId: string) {
             data: { instanceId: inst.id, projectId: project.id, fromStatus: 'EN_PROGRESO', toStatus: 'PENDIENTE_REVISION', userId: auditor.id, comment: 'Enviado a revisión.' },
           });
         }
-        newInstanceIds.push(inst.id);
       }
 
       // 1-2 riesgos del proyecto
@@ -1395,13 +1398,6 @@ async function seedAdditionalProjects(adminId: string) {
         });
       }
     }
-  }
-
-  // Diagnóstico de las instancias con respuestas
-  let diag = 0;
-  for (const id of newInstanceIds) {
-    const ok = await runExpertDiagnosisForInstance(id, adminId);
-    if (ok) diag++;
   }
 
   console.log(`  ✅ ${projCount} proyectos adicionales · ${instCount} instancias · ${diag} diagnósticos`);

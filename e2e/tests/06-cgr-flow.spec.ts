@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures';
+import { test, expect, selectFirstReportProject } from './fixtures';
 
 // CGR Compliance — smoke test de los nuevos tarjetas/endpoints CGR (Fases A-E)
 // Verifica que las tarjetas CGR aparecen al seleccionar un proyecto y que las
@@ -6,22 +6,12 @@ import { test, expect } from './fixtures';
 
 test.describe('CGR flow (G/CE-018 v2)', () => {
   test('ReportesPage muestra tarjetas CGR al seleccionar proyecto', async ({ loggedPage: page }) => {
-    await page.goto('/reportes');
-
-    const projectSelect = page.locator('select').first();
-    // Esperar a que carguen los proyectos (fetch async) antes de contar opciones
-    await expect.poll(
-      async () => projectSelect.locator('option').count(),
-      { timeout: 10_000 },
-    ).toBeGreaterThan(1);
-    await projectSelect.selectOption({ index: 1 });
+    await selectFirstReportProject(page);
 
     // Tarjetas CGR oficiales
-    await expect(page.getByText(/Informe Ejecutivo CGR/i)).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByText(/Informe Analítico CGR/i)).toBeVisible();
-    await expect(page.getByText(/Planillas CGR/i)).toBeVisible();
-    await expect(page.getByText(/Deficiencias de Diseño/i)).toBeVisible();
-    await expect(page.getByText(/Deficiencias de Funcionamiento/i)).toBeVisible();
+    for (const titulo of ['Informe Ejecutivo', 'Informe Analítico', 'Planilla de Diseño', 'Planilla de Funcionamiento']) {
+      await expect(page.getByText(titulo, { exact: true }).first()).toBeVisible({ timeout: 10_000 });
+    }
 
     // Checklist 10 cualidades visible
     await expect(page.getByText(/Checklist de calidad del informe/i)).toBeVisible();
@@ -45,7 +35,7 @@ test.describe('CGR flow (G/CE-018 v2)', () => {
     // Stage label del stepper (puede aparecer en stepper + botón transición → .first)
     await expect(page.getByText(/Evaluación completa/i).first()).toBeVisible();
     // Panel CGR cargado (KPI CPO)
-    await expect(page.getByText(/CPO Proyecto/i)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/CPO Proceso de Control Interno/i)).toBeVisible({ timeout: 10_000 });
   });
 
   test('Formulario de Riesgo tiene dropdown Naturaleza CGR', async ({ loggedPage: page }) => {

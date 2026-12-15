@@ -1,9 +1,7 @@
 import { LoadingSpinner } from '@components/shared/LoadingSpinner';
-import { api } from '@lib/api';
+import { useEnsureProfile } from '@hooks/useEnsureProfile';
 import { hasRole } from '@lib/roles';
-import { useAuthStore } from '@stores/authStore';
 import { ShieldOff } from 'lucide-react';
-import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { Role } from '../../types/index.js';
 
@@ -42,25 +40,7 @@ export function RoleGuard({
   roles: readonly Role[];
   children: React.ReactNode;
 }) {
-  const user = useAuthStore((s) => s.user);
-  const setUser = useAuthStore((s) => s.setUser);
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    if (user || failed) return;
-    let cancelled = false;
-    api
-      .get('/users/me')
-      .then((r) => {
-        if (!cancelled && r.data?.data) setUser(r.data.data);
-      })
-      .catch(() => {
-        if (!cancelled) setFailed(true);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [user, failed, setUser]);
+  const { user, failed } = useEnsureProfile();
 
   if (!user) {
     if (failed)

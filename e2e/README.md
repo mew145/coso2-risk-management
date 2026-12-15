@@ -37,7 +37,7 @@ pnpm test 01-auth      # solo un archivo
 
 | Spec | Cubre |
 |------|-------|
-| `01-auth.spec.ts` | Login válido/inválido, email normalization, redirect protected, logout |
+| `01-auth.spec.ts` | Login válido/inválido, email normalization, redirect protected, logout, sesión sin perfil |
 | `02-client-project-flow.spec.ts` | Crear cliente → crear proyecto vinculado (flujo gerencial) |
 | `03-reports.spec.ts` | ReportesPage carga, selecciona proyecto, muestra cards |
 | `04-rbac-idor.spec.ts` | RBAC API directo: 401 sin token, rate limit login, body limit 413 |

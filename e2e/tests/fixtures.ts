@@ -1,4 +1,4 @@
-import { test as base, type Page } from '@playwright/test';
+import { test as base, expect, type Page } from '@playwright/test';
 
 /**
  * Credenciales del admin seed. Override con env vars en CI.
@@ -19,6 +19,14 @@ export async function loginAsAdmin(page: Page): Promise<void> {
   await page.waitForURL(/\/dashboard/, { timeout: 15_000 });
 }
 
+/** /reportes: elige el primer proyecto de la lista (botones con aria-pressed). */
+export async function selectFirstReportProject(page: Page): Promise<void> {
+  await page.goto('/reportes');
+  const project = page.locator('main button[aria-pressed]').first();
+  await project.click();
+  await expect(project).toHaveAttribute('aria-pressed', 'true');
+}
+
 /**
  * Fixture extendida con `loggedPage`. La sesión viene del storageState del
  * proyecto (login único en auth.setup.ts) → no re-loguea por test (evita 429).
@@ -35,4 +43,4 @@ export const test = base.extend<{ loggedPage: Page }>({
   },
 });
 
-export { expect } from '@playwright/test';
+export { expect };

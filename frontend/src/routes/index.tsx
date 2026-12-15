@@ -1,5 +1,6 @@
 // routes
 
+import { ProfileGate } from '@components/auth/ProfileGate';
 import { RoleGuard } from '@components/auth/RoleGuard';
 import { AppLayout } from '@components/layout/AppLayout';
 import { LoadingSpinner } from '@components/shared/LoadingSpinner';
@@ -119,7 +120,9 @@ export function AppRoutes() {
         <Route
           element={
             <ProtectedRoute>
-              <AppLayout />
+              <ProfileGate>
+                <AppLayout />
+              </ProfileGate>
             </ProtectedRoute>
           }
         >
